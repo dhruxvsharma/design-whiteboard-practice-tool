@@ -1,0 +1,44 @@
+{
+  "name": "design-decision-gym",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "check:critique": "tsx scripts/critique-check.ts",
+    "check:cards": "tsx scripts/cards-check.ts",
+    "check:progress": "tsx scripts/progress-check.ts",
+    "check:lessons": "tsx scripts/lessons-check.ts",
+    "check:daily": "tsx scripts/daily-check.ts",
+    "check:today": "tsx scripts/today-check.ts",
+    "check:onboarding": "tsx scripts/onboarding-check.ts",
+    "check:notifications": "tsx scripts/notifications-check.ts",
+    "check:voice": "tsx scripts/voice-check.ts",
+    "check:content": "tsx scripts/content-check.ts",
+    "check:interviewer": "tsx scripts/interviewer-check.ts"
+  },
+  "dependencies": {
+    "@fontsource/instrument-serif": "^5.3.0",
+    "@tldraw/assets": "^5.5.2",
+    "lucide-react": "^1.59.0",
+    "motion": "^14.3.0",
+    "next": "16.4.2",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "server-only": "^0.0.1",
+    "tldraw": "^5.5.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.2",
+    "tailwindcss": "^4",
+    "tsx": "^4.23.15",
+    "typescript": "^5"
+  }
+}
