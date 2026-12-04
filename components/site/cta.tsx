@@ -17,6 +17,7 @@ import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNod
  * MarkerLink, the secondary: no key at all, just words on the board. Hover
  * or keyboard focus draws a red marker stroke under them, left to right;
  * leaving wipes it off to the right, the way the stroke was going.
+ * tone="light" is for a red ground: white words, a white stroke.
  */
 
 type InkProps = { href: string; className?: string; lit?: boolean; children: ReactNode };
@@ -77,7 +78,7 @@ export function InkLink({ href, className = "", lit, children }: InkProps) {
 // A marker stroke, a touch heavier where the nib lands, lifting at the end
 const STROKE = "M2 5.4 C 18 4.2, 40 4.6, 62 4.1 S 96 3.4, 110 4.3";
 
-export function MarkerLink({ href, children }: { href: string; children: ReactNode }) {
+export function MarkerLink({ href, tone = "ink", children }: { href: string; tone?: "ink" | "light"; children: ReactNode }) {
   const reduced = useReducedMotion() ?? false;
   const [scope, animate] = useAnimate<HTMLAnchorElement>();
   const hot = useRef(false);
@@ -121,7 +122,7 @@ export function MarkerLink({ href, children }: { href: string; children: ReactNo
     <a
       ref={scope}
       href={href}
-      className="ht-btn ht-link"
+      className={`ht-btn ht-link${tone === "light" ? " ht-link--light" : ""}`}
       onPointerEnter={(e) => e.pointerType === "mouse" && draw()}
       onPointerLeave={(e) => e.pointerType === "mouse" && wipe()}
       onFocus={(e) => e.currentTarget.matches(":focus-visible") && draw()}
@@ -133,7 +134,7 @@ export function MarkerLink({ href, children }: { href: string; children: ReactNo
           <motion.path
             d={STROKE}
             fill="none"
-            stroke="#e5484d"
+            stroke={tone === "light" ? "#fff" : "#e5484d"}
             strokeWidth={2.2}
             strokeLinecap="round"
             initial={{ pathLength: 0, pathOffset: 0, opacity: 0 }}

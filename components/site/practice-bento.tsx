@@ -25,8 +25,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
  *   Tile       Span   Kind        The object                              Moves                              You can
  *   Today      2 × 1  Hero UI     today's set as a deck; the top card     a call is made, the split fills    pick, then deal the next card
  *                                 is a live drill
- *   Streak     1 × 1  Stat        the one tinted tile: a number over      the weeks fill, today lands,       tap today to check in
- *                                 five weeks of days                      11 drops to 12
+ *   Streak     1 × 1  Stat        a number over sixteen weeks of days,    the weeks sweep in, today fills,   tap today; hover a day
+ *                                 and the freezes left                    11 drops to 12
  *   Lesson     1 × 1  Component   a card and two trays                    the card drops into a tray         drag it, or tap a tray
  *   Profile    2 × 1  Diagram     four weeks of calls, Speed to Control   the calls drop in, the average     hover a dot to read the call
  *                                                                         drifts
@@ -438,26 +438,40 @@ function Burst({ reduced }: { reduced: boolean }) {
   );
 }
 
-/* ---------------- Streak (stat, the tinted tile) ---------------- */
+/* ---------------- Streak (stat): sixteen weeks of practice ---------------- */
 
-// Five weeks, Monday first. 1 done, 2 frozen, 0 missed; the last row ends
-// today (index 32), with the days after it still to come.
-const DAYS = [
-  0, 1, 1, 0, 1, 0, 0,
-  1, 1, 1, 0, 1, 1, 0,
-  0, 1, 1, 1, 1, 1, 1,
-  1, 2, 1, 1, 1, 1, 1,
-  1, 1, 1, 1, 1, 9, 9,
-];
-const TODAY = 32;
-const WEEK = ["M", "T", "W", "T", "F", "S", "S"];
+// Sixteen weeks, Monday first, a column a week; the last column ends today
+// (a Thursday). Each day is how much of the set you did: 0 none, 1 a drill,
+// 2 two, 3 the full set. The current streak is the last 11 days plus today,
+// one of them kept by a freeze; an older run of 18 is the best so far.
+const COLS = 16;
+const NOW = (COLS - 1) * 7 + 3; // today's index
+const FROZEN = NOW - 5;
+const hash = (i: number) => (Math.imul(i + 7, 2654435761) >>> 0) / 4294967296;
+type Day = { i: number; ago: number; level: 0 | 1 | 2 | 3; frozen?: boolean };
+const HEAT: Day[] = Array.from({ length: NOW + 1 }, (_, i) => {
+  const ago = NOW - i;
+  const h = hash(i);
+  if (ago === 0) return { i, ago, level: 0 };
+  if (i === FROZEN) return { i, ago, level: 0, frozen: true };
+  if (ago <= 11 || (ago >= 60 && ago <= 77)) return { i, ago, level: (h < 0.3 ? 1 : h < 0.62 ? 2 : 3) as Day["level"] };
+  if (ago === 12 || ago === 59 || ago === 78) return { i, ago, level: 0 };
+  // further back: patchier, and thinner the further back it goes
+  const odds = ago > 85 ? 0.52 : 0.38;
+  return { i, ago, level: (h < odds ? 0 : h < odds + 0.2 ? 1 : h < odds + 0.4 ? 2 : 3) as Day["level"] };
+});
+const WHAT = ["Missed", "1 drill", "2 drills", "The full set"];
+const when = (ago: number) => (ago === 0 ? "Today" : ago === 1 ? "Yesterday" : `${ago} days ago`);
+const ROW_LABELS = ["M", "", "W", "", "F", "", ""];
 
 function Streak({ go, reduced, delay }: Beat) {
-  const auto = useAt(go, reduced, delay + 1.1);
+  const auto = useAt(go, reduced, delay + 1.25);
   const [mine, setMine] = useState<boolean | null>(null);
   const today = mine ?? auto;
   const days = today ? 12 : 11;
   const [taps, setTaps] = useState(0); // replays the ripple
+  const [hover, setHover] = useState<number | null>(null);
+  const tip = hover === null ? null : HEAT[hover];
 
   const checkIn = () => {
     setMine(!today);
@@ -465,9 +479,14 @@ function Streak({ go, reduced, delay }: Beat) {
   };
 
   return (
-    <article className="fb-tile pb-tile--streak">
+    <article className="fb-tile pb-tile--streak" data-lit={today || undefined}>
       <div className="pb-streak">
-        <p className="pb-streak-lead">Current streak</p>
+        <div className="pb-streak-top">
+          <p className="pb-streak-lead">Current streak</p>
+          <p className="pb-streak-best">
+            Best <b>18</b>
+          </p>
+        </div>
         <p className="pb-streak-num" aria-live="polite" aria-label={`${days} days`}>
           <span className="pb-streak-digits" aria-hidden>
             <AnimatePresence mode="popLayout" initial={false}>
@@ -496,68 +515,101 @@ function Streak({ go, reduced, delay }: Beat) {
           <span className="pb-streak-unit">days</span>
         </p>
 
-        <div className="pb-cal">
-          {WEEK.map((d, i) => (
-            <span key={`h${i}`} className="pb-cal-head" aria-hidden>
-              {d}
-            </span>
-          ))}
-          {DAYS.map((v, i) => {
-            const isToday = i === TODAY;
-            const done = isToday ? today : v === 1;
-            const enter = { type: "spring", duration: 0.45, bounce: 0.3, delay: reduced ? 0 : delay + (Math.floor(i / 7) + (i % 7)) * 0.028 } as const;
-            const common = {
-              className: "pb-cal-day",
-              "data-done": done || undefined,
-              "data-frozen": v === 2 || undefined,
-              "data-later": v === 9 || undefined,
-              "data-today": isToday || undefined,
-              initial: reduced ? false : { opacity: 0, scale: 0.5, y: -6 },
-            } as const;
+        <div className="pb-heat">
+          <div className="pb-heat-rows" aria-hidden>
+            {ROW_LABELS.map((d, r) => (
+              <span key={r}>{d}</span>
+            ))}
+          </div>
+          <div className="pb-heat-grid" style={{ ["--cols" as string]: COLS }} onPointerLeave={() => setHover(null)}>
+            {HEAT.map((d) => {
+              const col = Math.floor(d.i / 7);
+              // the weeks sweep in left to right, each column top to bottom
+              const enter = { type: "spring", duration: 0.4, bounce: 0.3, delay: reduced ? 0 : delay + col * 0.03 + (d.i % 7) * 0.012 } as const;
+              const cell = {
+                className: "pb-heat-day",
+                "data-level": d.level,
+                "data-frozen": d.frozen || undefined,
+                "data-hot": hover === d.i || undefined,
+                onPointerEnter: () => setHover(d.i),
+                initial: reduced ? false : { opacity: 0, scale: 0.3 },
+              } as const;
 
-            if (!isToday)
+              if (d.ago > 0)
+                return (
+                  <motion.span key={d.i} {...cell} aria-hidden animate={go ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.3 }} transition={enter} />
+                );
+
+              // Today: a button. Checking in winds up (a dip), then pops past size
               return (
-                <motion.span key={i} {...common} aria-hidden animate={go ? { opacity: 1, scale: 1, y: 0 } : { opacity: 0, scale: 0.5, y: -6 }} transition={enter}>
-                  {v === 2 && <Snowflake size={9} strokeWidth={2.6} />}
-                </motion.span>
+                <motion.button
+                  key={d.i}
+                  type="button"
+                  {...cell}
+                  data-today
+                  data-level={today ? 3 : 0}
+                  aria-pressed={today}
+                  aria-label={today ? "Today, checked in" : "Check in for today"}
+                  onClick={checkIn}
+                  animate={go ? { opacity: 1, scale: today && !reduced ? [1, 0.7, 1.3, 0.94, 1] : 1 } : { opacity: 0, scale: 0.3 }}
+                  transition={today && go ? { duration: 0.5, times: [0, 0.22, 0.55, 0.8, 1], ease: "easeOut", opacity: enter } : enter}
+                  whileTap={reduced ? undefined : { scale: 0.8 }}
+                >
+                  {!reduced && today && (
+                    <motion.b
+                      key={taps}
+                      className="pb-heat-ripple"
+                      initial={{ scale: 1, opacity: 0.6 }}
+                      animate={{ scale: 2.8, opacity: 0 }}
+                      transition={{ duration: 0.7, ease: EASE, delay: 0.12 }}
+                    />
+                  )}
+                </motion.button>
               );
+            })}
 
-            // Today: a button. Checking in winds up (a dip), then pops past size
-            return (
-              <motion.button
-                key={i}
-                type="button"
-                {...common}
-                aria-pressed={today}
-                aria-label={today ? "Today, checked in" : "Check in for today"}
-                onClick={checkIn}
-                animate={
-                  go
-                    ? { opacity: 1, y: 0, scale: today && !reduced ? [1, 0.78, 1.16, 0.96, 1] : 1 }
-                    : { opacity: 0, scale: 0.5, y: -6 }
-                }
-                transition={today && go ? { duration: 0.5, times: [0, 0.22, 0.55, 0.8, 1], ease: "easeOut", opacity: enter, y: enter } : enter}
-                whileTap={reduced ? undefined : { scale: 0.86 }}
-              >
-                <motion.i
-                  initial={false}
-                  animate={{ scale: today ? 1 : 0, opacity: today ? 1 : 0 }}
-                  transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.4, bounce: 0.4, delay: today ? 0.1 : 0 }}
-                />
-                {!reduced && today && (
-                  <motion.b
-                    key={taps}
-                    className="pb-cal-ripple"
-                    initial={{ scale: 1, opacity: 0.55 }}
-                    animate={{ scale: 2.3, opacity: 0 }}
-                    transition={{ duration: 0.65, ease: EASE, delay: 0.12 }}
-                  />
-                )}
-              </motion.button>
-            );
-          })}
+            {/* one tooltip, which travels from day to day */}
+            <AnimatePresence>
+              {tip && (
+                <motion.span
+                  key="tip"
+                  className="pb-tip pb-heat-tip"
+                  data-edge={Math.floor(tip.i / 7) > COLS - 5 ? "end" : Math.floor(tip.i / 7) < 4 ? "start" : undefined}
+                  initial={{ opacity: 0, scale: 0.9, left: `${((Math.floor(tip.i / 7) + 0.5) / COLS) * 100}%`, top: `${((tip.i % 7) / 7) * 100}%` }}
+                  animate={{ opacity: 1, scale: 1, left: `${((Math.floor(tip.i / 7) + 0.5) / COLS) * 100}%`, top: `${((tip.i % 7) / 7) * 100}%` }}
+                  exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.1 } }}
+                  transition={
+                    reduced
+                      ? { duration: 0 }
+                      : { left: { type: "spring", stiffness: 560, damping: 40 }, top: { type: "spring", stiffness: 560, damping: 40 }, default: { duration: 0.16, ease: EASE } }
+                  }
+                  style={{ transformOrigin: "50% 100%" }}
+                >
+                  <b>{when(tip.ago)}</b> · {tip.frozen ? "Freeze used" : tip.ago === 0 ? (today ? "The full set" : "Not yet") : WHAT[tip.level]}
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
-        <p className="pb-streak-label">Miss a day and a freeze covers it.</p>
+
+        <div className="pb-freeze">
+          <p className="pb-streak-label">Miss a day and a freeze covers it.</p>
+          <span className="pb-freeze-tokens" role="img" aria-label="Two freezes left, one used">
+            {[0, 1, 2].map((k) => (
+              <motion.span
+                key={k}
+                className="pb-freeze-token"
+                data-used={k === 0 || undefined}
+                data-hot={(k === 0 && tip?.frozen) || undefined}
+                initial={reduced ? false : { opacity: 0, y: 6 }}
+                animate={go ? { opacity: 1, y: 0 } : { opacity: 0, y: 6 }}
+                transition={{ type: "spring", duration: 0.45, bounce: 0.4, delay: reduced ? 0 : delay + 0.9 + k * 0.07 }}
+              >
+                <Snowflake size={11} strokeWidth={2.4} />
+              </motion.span>
+            ))}
+          </span>
+        </div>
       </div>
     </article>
   );
