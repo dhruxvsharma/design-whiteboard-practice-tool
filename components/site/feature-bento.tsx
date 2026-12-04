@@ -1102,23 +1102,46 @@ function Levels({ go, reduced, delay }: Beat) {
   const on = picked ?? auto;
   const current = LEVELS[on];
 
-  // The marker cap is one ball that hops between treads: it crouches, takes
-  // off stretched, arcs, lands squashed and rebounds. The tread gives a little.
+  // The marker cap is one ball with weight. A hop is one ballistic arc under
+  // constant gravity: the higher it has to clear, the longer it's in the air.
+  // It crouches (deeper for a longer jump), stretches along its direction of
+  // travel, lands squashed in proportion to how hard it hit, bounces once
+  // more after a big drop, and kicks up a little dust each time. Asked to go
+  // somewhere else mid-hop, it finishes this one and then goes.
   const stairs = useRef<HTMLDivElement>(null);
   const steps = useRef<(HTMLButtonElement | null)[]>([]);
-  const at = useRef(on); // the tread the ball is on, or flying to
+  const at = useRef(on); // the tread the ball is on
+  const want = useRef(on); // where it has been asked to be
+  const busy = useRef(false);
+  const run = useRef(0);
+  const live = useRef<{ stop: () => void }[]>([]);
   const x = useMotionValue(0);
   const y = useMotionValue(0);
-  const sx = useMotionValue(1);
-  const sy = useMotionValue(1);
+  const gx = useMotionValue(1); // squash against the tread, from its foot
+  const gy = useMotionValue(1);
+  const st = useMotionValue(1); // stretch along the flight
+  const th = useMotionValue(0); // direction of flight, deg
   const shown = useMotionValue(0);
-  const flight = useRef<{ stop: () => void }[]>([]);
-  const hops = useRef(0);
-  const [landed, setLanded] = useState(0);
+  const shape = useTransform([gx, gy, st, th], ([a, b, s, t]: number[]) =>
+    `translateY(${((1 - b) * 6.5).toFixed(2)}px) scale(${a.toFixed(3)}, ${b.toFixed(3)}) rotate(${t.toFixed(1)}deg) scale(${(1 / s).toFixed(3)}, ${s.toFixed(3)}) rotate(${(-t).toFixed(1)}deg)`,
+  );
+  const [puffs, setPuffs] = useState<Puff[]>([]);
+  const puffId = useRef(0);
 
   const spot = (i: number) => {
     const b = steps.current[i];
     return b ? { x: b.offsetLeft + 16, y: b.offsetTop - 15 } : null;
+  };
+  const halt = () => {
+    run.current++;
+    live.current.forEach((a) => a.stop());
+    live.current = [];
+    busy.current = false;
+  };
+  const puff = (px: number, py: number, power: number, kind: Puff["kind"]) => {
+    const id = ++puffId.current;
+    setPuffs((p) => [...p.slice(-4), { id, x: px + 6.5, y: py + 13, power, kind }]);
+    window.setTimeout(() => setPuffs((p) => p.filter((q) => q.id !== id)), 700);
   };
 
   // Place it without motion when the stairs first lay out, and on resize
@@ -1126,66 +1149,136 @@ function Levels({ go, reduced, delay }: Beat) {
     const box = stairs.current;
     if (!box) return;
     const place = () => {
+      halt();
+      at.current = want.current;
       const s = spot(at.current);
       if (!s) return;
-      flight.current.forEach((f) => f.stop());
       x.set(s.x);
       y.set(s.y);
-      sx.set(1);
-      sy.set(1);
+      gx.set(1);
+      gy.set(1);
+      st.set(1);
       shown.set(1);
     };
     place();
     const ro = new ResizeObserver(place);
     ro.observe(box);
     return () => ro.disconnect();
-  }, [x, y, sx, sy, shown]);
+    // motion values are stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  useLayoutEffect(() => {
-    if (at.current === on) return;
-    at.current = on;
-    const to = spot(on);
-    if (!to) return;
-    flight.current.forEach((f) => f.stop());
-    if (reduced) {
+  async function travel() {
+    busy.current = true;
+    const token = run.current;
+    const go = <T,>(a: T & { stop: () => void }) => {
+      live.current.push(a);
+      return a;
+    };
+    const alive = () => token === run.current;
+
+    while (at.current !== want.current) {
+      const target = want.current;
+      const to = spot(target);
+      if (!to) break;
+      const x0 = x.get();
+      const y0 = y.get();
+      const dx = to.x - x0;
+      const n = Math.min(1, Math.abs(target - at.current) / 3); // 1 = across all four
+
+      // the arc: clear the higher tread by more the farther it goes
+      const apex = Math.min(y0, to.y) - (16 + Math.abs(dx) * 0.11 + n * 10);
+      const rise = y0 - apex;
+      const fall = to.y - apex;
+      const tUp = Math.sqrt((2 * rise) / G);
+      const tDown = Math.sqrt((2 * fall) / G);
+      const T = tUp + tDown;
+      const v0 = G * tUp;
+      const vx = dx / T;
+
+      // 1. anticipation: sink into the tread, deeper for a longer jump
+      const crouch = 0.07 + n * 0.09;
+      await Promise.all([
+        go(animate(gy, 0.8 - n * 0.14, { duration: crouch, ease: [0.3, 0, 0.6, 1] })),
+        go(animate(gx, 1.16 + n * 0.12, { duration: crouch, ease: [0.3, 0, 0.6, 1] })),
+      ]);
+      if (!alive()) return;
+
+      // 2. the flight: one parabola, stretched along its velocity
+      puff(x0, y0, 0.35 + n * 0.3, "off");
+      go(animate(gx, 1, { type: "spring", duration: 0.18, bounce: 0 }));
+      go(animate(gy, 1, { type: "spring", duration: 0.18, bounce: 0 }));
+      await go(
+        animate(0, T, {
+          duration: T,
+          ease: "linear",
+          onUpdate: (t) => {
+            const vy = -v0 + G * t;
+            x.set(x0 + vx * t);
+            y.set(y0 - v0 * t + 0.5 * G * t * t);
+            const speed = Math.hypot(vx, vy);
+            st.set(1 + Math.min(0.42, speed * 0.00034));
+            th.set((Math.atan2(vy, vx) * 180) / Math.PI - 90);
+          },
+        }),
+      );
+      if (!alive()) return;
       x.set(to.x);
       y.set(to.y);
+      st.set(1);
+      at.current = target;
+
+      // 3. impact: squash by how hard it hit, the tread gives, dust
+      const hit = G * tDown;
+      const a = Math.min(0.5, Math.max(0.2, 0.12 + hit / 2600));
+      const tread = steps.current[target];
+      if (tread) go(animate(tread, { y: [0, 2 + a * 9, -1, 0] }, { duration: 0.5, times: [0, 0.22, 0.62, 1], ease: "easeOut" }));
+      puff(to.x, to.y, a, "land");
+
+      // a big drop has one more small bounce in it
+      const extra = fall > 70 ? Math.min(15, fall * 0.13) : 0;
+      if (extra && want.current === target) {
+        await Promise.all([
+          go(animate(gy, [1 - a, 1 - a * 0.5], { duration: 0.07, ease: "easeOut" })),
+          go(animate(gx, [1 + a * 0.85, 1 + a * 0.4], { duration: 0.07, ease: "easeOut" })),
+        ]);
+        if (!alive()) return;
+        const tb = Math.sqrt((2 * extra) / G);
+        go(animate(gy, 1.08, { duration: tb * 0.6, ease: "easeOut" }));
+        go(animate(gx, 0.94, { duration: tb * 0.6, ease: "easeOut" }));
+        await go(animate(y, [to.y, to.y - extra, to.y], { duration: tb * 2, times: [0, 0.5, 1], ease: [[0.33, 0.66, 0.66, 1], [0.33, 0, 0.66, 0.33]] }));
+        if (!alive()) return;
+        const b = a * 0.55;
+        go(animate(gy, [1 - b, 1 + b * 0.3, 1], { duration: 0.32, times: [0, 0.4, 1], ease: "easeOut" }));
+        go(animate(gx, [1 + b * 0.8, 1 - b * 0.2, 1], { duration: 0.32, times: [0, 0.4, 1], ease: "easeOut" }));
+        puff(to.x, to.y, b * 0.7, "land");
+        await new Promise((r) => window.setTimeout(r, 90));
+      } else {
+        // settle: squash, overshoot tall, a smaller squash, rest
+        go(animate(gy, [1 - a, 1 + a * 0.32, 1 - a * 0.1, 1], { duration: 0.46, times: [0, 0.3, 0.62, 1], ease: "easeOut" }));
+        go(animate(gx, [1 + a * 0.85, 1 - a * 0.22, 1 + a * 0.06, 1], { duration: 0.46, times: [0, 0.3, 0.62, 1], ease: "easeOut" }));
+        // asked to go on: push off from the rebound, not from rest
+        await new Promise((r) => window.setTimeout(r, want.current === target ? 0 : 140));
+      }
+      if (!alive()) return;
+    }
+    busy.current = false;
+  }
+
+  useLayoutEffect(() => {
+    want.current = on;
+    if (reduced) {
+      halt();
+      at.current = on;
+      const s = spot(on);
+      if (s) {
+        x.set(s.x);
+        y.set(s.y);
+      }
       return;
     }
-    const fx = x.get();
-    const fy = y.get();
-    const dist = Math.min(Math.hypot(to.x - fx, to.y - fy), 240);
-    const crouch = 0.08;
-    const air = 0.3 + (dist / 240) * 0.16;
-    const D = crouch + air + 0.42;
-    const c = crouch / D;
-    const l = (crouch + air) / D;
-    const apex = Math.min(fy, to.y) - 12 - dist * 0.09;
-    // squash and stretch, keyed to the jump: crouch, take off, float,
-    // reach for the tread, hit it, rebound, settle
-    const times = [0, c, c + 0.07, c + (l - c) * 0.5, l - 0.03, l + 0.02, l + 0.13, l + 0.24, 1];
-    const fall = crouch + air;
-    const k = crouch / fall;
-    const hop = ++hops.current;
-    const drop = animate(y, [fy, fy, apex, to.y], {
-      duration: fall,
-      times: [0, k, k + (1 - k) * 0.46, 1],
-      ease: ["linear", [0.2, 0.7, 0.4, 1], [0.6, 0, 0.85, 0.4]],
-    });
-    flight.current = [
-      drop,
-      animate(x, [fx, fx, to.x, to.x], { duration: D, times: [0, c, l, 1], ease: ["linear", [0.42, 0, 0.58, 1], "linear"] }),
-      animate(sx, [1, 1.3, 0.82, 0.96, 0.86, 1.4, 0.9, 1.04, 1], { duration: D, times, ease: "easeOut" }),
-      animate(sy, [1, 0.7, 1.24, 1.04, 1.18, 0.62, 1.12, 0.97, 1], { duration: D, times, ease: "easeOut" }),
-    ];
-    // the impact comes from the fall itself, so it can't drift from it
-    drop.then(() => {
-      if (hop !== hops.current) return;
-      setLanded((n) => n + 1);
-      const b = steps.current[on];
-      if (b) flight.current.push(animate(b, { y: [0, 3, -0.6, 0] }, { duration: 0.45, times: [0, 0.25, 0.65, 1], ease: "easeOut" }));
-    });
-    // x, y, sx, sy are stable motion values
+    if (!busy.current && at.current !== on) void travel();
+    // travel reads refs; motion values are stable
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, reduced]);
 
@@ -1238,20 +1331,47 @@ function Levels({ go, reduced, delay }: Beat) {
           </button>
         ))}
 
-        {/* the marker cap, and the ring it leaves where it lands */}
+        {/* the marker cap, and the dust it kicks up */}
+        {puffs.map((p) => (
+          <Dust key={p.id} {...p} />
+        ))}
         <motion.span className="fb-puck-at" style={{ x, y, opacity: shown }} aria-hidden>
-          {landed > 0 && !reduced && (
-            <motion.span
-              key={landed}
-              className="fb-puck-ring"
-              initial={{ scale: 0.3, opacity: 0.7 }}
-              animate={{ scale: 1.8, opacity: 0 }}
-              transition={{ duration: 0.55, ease: EASE }}
-            />
-          )}
-          <motion.span className="fb-puck" style={{ scaleX: sx, scaleY: sy, originY: 1 }} />
+          <motion.span className="fb-puck" style={{ transform: shape }} />
         </motion.span>
       </div>
     </div>
+  );
+}
+
+/** Gravity for the ball, px/s²: a one-step hop is about a third of a second */
+const G = 2600;
+
+type Puff = { id: number; x: number; y: number; power: number; kind: "off" | "land" };
+
+/** A puff on the tread where the ball took off or landed: a flattened ring
+ *  and a few specks thrown sideways, bigger for a harder hit */
+function Dust({ x, y, power, kind }: Puff) {
+  const specks = kind === "land" ? [-1, -0.45, 0.45, 1] : [-1, 1];
+  const reach = 9 + power * 26;
+  return (
+    <span className="fb-dust" style={{ left: x, top: y }} aria-hidden>
+      {kind === "land" && (
+        <motion.span
+          className="fb-dust-ring"
+          initial={{ scale: 0.3, opacity: 0.75 }}
+          animate={{ scale: 1 + power * 2.2, opacity: 0 }}
+          transition={{ duration: 0.5 + power * 0.2, ease: EASE }}
+        />
+      )}
+      {specks.map((d, i) => (
+        <motion.i
+          key={i}
+          className="fb-dust-speck"
+          initial={{ x: 0, y: 0, scale: 1, opacity: 0.85 }}
+          animate={{ x: d * reach, y: [0, -(4 + power * 12) * (1 - Math.abs(d) * 0.35), 1], scale: 0.3, opacity: 0 }}
+          transition={{ duration: 0.42 + power * 0.18, ease: [0.2, 0.7, 0.4, 1], y: { duration: 0.42 + power * 0.18, ease: "easeOut" } }}
+        />
+      ))}
+    </span>
   );
 }

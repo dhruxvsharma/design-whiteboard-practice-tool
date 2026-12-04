@@ -3124,20 +3124,32 @@ body {
   opacity: 0;
   pointer-events: none;
 }
-/* where it lands: a ring on the tread, flattened to the tread's angle */
-.fb-puck-ring {
+/* dust where it takes off and lands: a ring flattened onto the tread, and
+   specks thrown sideways; the component scales both by how hard it hit */
+.fb-dust { position: absolute; z-index: 1; width: 0; height: 0; pointer-events: none; }
+.fb-dust-ring {
   position: absolute;
-  left: 50%;
-  bottom: -4px;
+  left: -13px;
+  top: -5px;
   width: 26px;
   height: 9px;
-  margin-left: -13px;
-  border: 1.5px solid rgba(229, 72, 77, 0.6);
+  border: 1.5px solid rgba(229, 72, 77, 0.55);
   border-radius: 50%;
+}
+.fb-dust-speck {
+  position: absolute;
+  left: -2px;
+  top: -4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #e98a8d;
 }
 .fb-puck {
   position: relative;
   display: block;
+  transform-origin: 50% 50%;
+  will-change: transform;
   width: 13px;
   height: 13px;
   border-radius: 50%;
