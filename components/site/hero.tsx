@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   AnimatePresence,
   animate,
@@ -13,6 +12,7 @@ import {
   type MotionValue,
 } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { InkLink, MarkerLink } from "./cta";
 import { CuttingMat, FadeToPage, Focus, Grade, Props, WindowLight, Wood } from "./desk-scene";
 import { AppWindow, HomeScreen, WindowControls, measureIcon, useClock, type AppKey, type IconBox } from "./tablet-os";
 
@@ -498,10 +498,8 @@ function BoardApp({
 }
 
 /**
- * The two calls to action.
- * A matched pair of compact rounded rectangles: an ink key with a soft light
- * pooling at its base, and a paper key with a hairline edge. Hover lifts the
- * light a little; pressing sinks the key by a pixel.
+ * The two calls to action: an ink key, and plain words beside it that get
+ * a marker underline on hover (both in cta.tsx).
  * On the reveal they land, a hair apart, settling up from 96% with a small
  * spring; once the ink key is down, its light blooms (data-lit), the cue
  * that it is ready to press.
@@ -517,14 +515,12 @@ function HeroButtons({ at, reduced }: { at: number; reduced: boolean }) {
   return (
     <>
       <motion.span className="inline-flex" {...land(at)} onAnimationComplete={() => setLit(true)}>
-        <Link href="/challenges" className="ht-btn ht-btn-ink" data-lit={lit ? "" : undefined}>
+        <InkLink href="/challenges" lit={lit}>
           Start a practice round
-        </Link>
+        </InkLink>
       </motion.span>
       <motion.span className="inline-flex" {...land(at + 0.06)}>
-        <a href="#how-it-works" className="ht-btn ht-btn-soft">
-          See how it works
-        </a>
+        <MarkerLink href="#how-it-works">See how it works</MarkerLink>
       </motion.span>
     </>
   );

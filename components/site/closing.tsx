@@ -4,6 +4,7 @@ import Link from "next/link";
 import { motion, useInView, useReducedMotion } from "motion/react";
 import { ArrowUp } from "lucide-react";
 import { useRef } from "react";
+import { InkLink } from "@/components/site/cta";
 import { Mark } from "@/components/site/nav";
 
 /**
@@ -65,9 +66,9 @@ export function Closing() {
           </h2>
           <p className="cl-lead">Thirty minutes, no account. See how your thinking holds up.</p>
           <div className="cl-actions">
-            <Link href="/challenges" className="ht-btn ht-btn-ink" data-lit>
+            <InkLink href="/challenges" lit>
               Start a practice round
-            </Link>
+            </InkLink>
             <Link href="#briefs" className="ht-btn ht-btn-soft">
               Browse the briefs
             </Link>

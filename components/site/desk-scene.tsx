@@ -17,6 +17,21 @@ const CELL = 40; // one grid square (an "inch"), in px
 const EDGE = 7; // mat edge to the printed border line
 const RULE = 46; // printed border line to the grid: the ruler band
 /**
+ * The mat, bottom to top (styles: globals.css, "The mat"):
+ *  - surface: a deep vinyl green with a cloudy mottle, as a real mat has;
+ *  - light: the window's fall-off, a touch warmer and brighter toward the
+ *    top left, deeper and cooler toward the bottom right;
+ *  - print: grid, ruler band, numbers and angle guides (below);
+ *  - tooth: the vinyl's fine pebbled texture, lit from the window, laid over
+ *    the print so the ink sits in the surface rather than on top of it;
+ *  - cuts: years of healed knife cuts, mostly along a ruler and often the
+ *    same line twice, with knife-tip punctures, scuffs, dust and lint
+ *    (public/desk/mat-*.webp, seamless tiles);
+ *  - sheen: the satin of the vinyl, catching the window;
+ *  - edge: the rounded top edge, lit on the window side, shaded on the other.
+ * Outside, the mat sits on the table: a tight contact line all round, then a
+ * short cast shadow down and right, then a broad soft one.
+ *
  * Drawn at its real pixel size (measured), so lines land on whole pixels and
  * the numbers never stretch.
  */
@@ -38,7 +53,13 @@ export function CuttingMat() {
   return (
     <div ref={box} aria-hidden className="ds-mat">
       <div className="ds-mat-surface" />
+      <div className="ds-mat-light" />
       {size && <MatPrint w={size.w} h={size.h} />}
+      <div className="ds-mat-tooth" />
+      <div className="ds-mat-cuts-dark" />
+      <div className="ds-mat-cuts-light" />
+      <div className="ds-mat-sheen" />
+      <div className="ds-mat-edge" />
     </div>
   );
 }
@@ -84,12 +105,36 @@ function MatPrint({ w, h }: { w: number; h: number }) {
     ticks.push(`M${EDGE} ${px(y)}h${len}`, `M${w - EDGE} ${px(y)}h${-len}`);
   }
 
+  // Angle guides from the grid's top-right corner, as printed on real mats:
+  // 30, 45 and 60 degrees, running down and to the left. Short enough to
+  // stay in the mat's open margin beside the tablet.
+  const ax = gx + gw;
+  const ay = gy;
+  const reach = CELL * 1.9;
+  const angles = [30, 45, 60].map((deg) => {
+    const a = (deg * Math.PI) / 180;
+    const at = (d: number) => ({ x: ax - Math.cos(a) * d, y: ay + Math.sin(a) * d });
+    return { deg, end: at(reach), label: at(reach + 15) };
+  });
+
   const numBand = EDGE + 30; // distance of the numbers' centre line from the edge
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="ds-mat-print" shapeRendering="crispEdges">
       <path d={grid.join("")} className="ds-mat-grid" />
       <path d={border} className="ds-mat-border" />
       <path d={ticks.join("")} className="ds-mat-tick" />
+      {/* diagonals need antialiasing, unlike the grid */}
+      <g shapeRendering="geometricPrecision">
+        <path
+          d={angles.map((g) => `M${ax} ${ay}L${g.end.x.toFixed(1)} ${g.end.y.toFixed(1)}`).join("")}
+          className="ds-mat-angle"
+        />
+        {angles.map((g) => (
+          <text key={g.deg} x={g.label.x} y={g.label.y} textAnchor="middle" dominantBaseline="central" className="ds-mat-angle-label">
+            {g.deg}°
+          </text>
+        ))}
+      </g>
       <g className="ds-mat-num" textAnchor="middle" dominantBaseline="central">
         {Array.from({ length: cols - 1 }, (_, i) => i + 1).map((n) => (
           <g key={`c${n}`}>
