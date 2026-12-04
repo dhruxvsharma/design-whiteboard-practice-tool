@@ -3235,7 +3235,8 @@ body {
   box-shadow: 0 0 0 1px rgba(17, 17, 17, 0.06), 0 6px 14px -10px rgba(17, 17, 17, 0.25);
   transform: translateY(calc(var(--n) * -7px)) scale(calc(1 - var(--n) * 0.035));
   transform-origin: 50% 0;
-  opacity: calc(1 - var(--n) * 0.18);
+  /* steps forward when the card in front of it is dealt, a beat after the throw */
+  transition: transform 520ms cubic-bezier(0.34, 1.4, 0.64, 1) 90ms;
 }
 .pb-card {
   position: absolute;
@@ -3258,10 +3259,10 @@ body {
   color: #3d3d3a;
 }
 .pb-card-min { font-size: 12px; color: #8f8f8a; }
-.pb-pips { display: inline-flex; gap: 4px; margin-left: auto; }
-.pb-pips i { display: block; width: 14px; height: 4px; border-radius: 2px; background: #ecebe7; transition: background-color 300ms; }
+.pb-pips { position: relative; display: inline-flex; gap: 4px; margin-left: auto; }
+.pb-pips i { display: block; width: 14px; height: 4px; border-radius: 2px; background: #ecebe7; transition: background-color 300ms 200ms; }
 .pb-pips i[data-done] { background: #111; }
-.pb-pips i[data-on] { background: #e5484d; }
+.pb-pip-now { position: absolute; left: 0; top: 0; width: 14px; height: 4px; border-radius: 2px; background: #e5484d; }
 .pb-card-q,
 .pb-card-title {
   margin: 12px 0 0;
@@ -3281,7 +3282,6 @@ body {
   gap: 10px;
   height: 36px;
   padding: 0 12px;
-  overflow: hidden;
   border: 0;
   border-radius: 10px;
   background: #f7f6f3;
@@ -3292,8 +3292,11 @@ body {
   transition: background-color 160ms, box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .pb-option:hover { background: #f2f1ed; }
-.pb-option[data-on] { background: #fff; box-shadow: inset 0 0 0 1.5px #111; }
+.pb-option[data-on] { background: #fff; }
 .pb-option:focus-visible { outline: 2px solid #e5484d; outline-offset: 2px; }
+/* the call: one ring that slides between options; the bars stay clipped */
+.pb-option-ring { position: absolute; inset: 0; z-index: 1; border-radius: 10px; box-shadow: inset 0 0 0 1.5px #111; pointer-events: none; }
+.pb-option-bg { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; }
 /* how the others called it, filling behind the words */
 .pb-option-fill {
   position: absolute;
@@ -3311,7 +3314,8 @@ body {
   box-shadow: inset 0 0 0 1.5px #c9c7c1;
   transition: box-shadow 200ms;
 }
-.pb-option[data-on] .pb-radio { box-shadow: inset 0 0 0 4.5px #e5484d; }
+.pb-option[data-on] .pb-radio { box-shadow: inset 0 0 0 1.5px #e5484d; }
+.pb-radio i { position: absolute; inset: 3.5px; border-radius: 50%; background: #e5484d; }
 .pb-option-label { position: relative; flex: 1; font-size: 13.5px; letter-spacing: -0.008em; color: #2b2b2a; }
 .pb-option[data-on] .pb-option-label { font-weight: 500; color: #111; }
 .pb-option-pct { position: relative; font-size: 12.5px; font-weight: 600; color: #5c5c5c; font-variant-numeric: tabular-nums; }
@@ -3364,7 +3368,9 @@ body {
 }
 .pb-card-done .pb-card-title { margin: 6px 0 0; }
 .pb-card-done .pb-next { margin-top: 10px; }
+.pb-done { position: relative; display: grid; place-items: center; width: 40px; height: 40px; }
 .pb-done-check {
+  position: relative;
   display: grid;
   place-items: center;
   width: 40px;
@@ -3374,6 +3380,9 @@ body {
   color: #fff;
   box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.4);
 }
+.pb-done-check path { fill: none; stroke: currentColor; stroke-width: 2.75; stroke-linecap: round; stroke-linejoin: round; }
+.pb-done-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #111; }
+.pb-fleck { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; }
 @container (min-width: 640px) {
   /* Wide: the deck hangs from the top right, the copy sits bottom left */
   .pb-tile--today .fb-pic { position: absolute; inset: 0; }
@@ -3410,6 +3419,7 @@ body {
 .pb-set-row[data-state="on"] { color: #111; font-weight: 500; }
 .pb-set-row[data-state="done"] { color: #6b6a66; }
 .pb-set-mark {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -3422,9 +3432,10 @@ body {
   font-variant-numeric: tabular-nums;
   transition: box-shadow 240ms, background-color 240ms, color 240ms;
 }
-.pb-set-row[data-state="on"] .pb-set-mark { box-shadow: inset 0 0 0 1.5px #e5484d; color: #e5484d; }
+.pb-set-row[data-state="on"] .pb-set-mark { color: #e5484d; }
 .pb-set-row[data-state="done"] .pb-set-mark { background: #111; box-shadow: none; color: #fff; }
-.pb-set-tick { display: grid; place-items: center; }
+.pb-set-ring { position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #e5484d; }
+.pb-set-tick { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .pb-set-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- Streak: the one tinted tile ---- */
@@ -3479,8 +3490,19 @@ body {
 .pb-cal-day[data-done] { background: #3f8a5f; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 40, 20, 0.12); }
 .pb-cal-day[data-frozen] { background: #e3edf9; box-shadow: inset 0 0 0 1px rgba(74, 143, 224, 0.25); }
 .pb-cal-day[data-later] { background: transparent; box-shadow: inset 0 0 0 1px rgba(17, 17, 17, 0.08); }
-.pb-cal-day[data-today] { background: transparent; box-shadow: inset 0 0 0 1.5px #e5484d; }
+.pb-cal-day[data-today] { padding: 0; border: 0; background: transparent; box-shadow: inset 0 0 0 1.5px #e5484d; cursor: pointer; }
+.pb-cal-day[data-today]:focus-visible { outline: 2px solid #e5484d; outline-offset: 2px; }
 .pb-cal-day[data-today] i { position: absolute; inset: 3px; border-radius: 5px; background: #e5484d; }
+.pb-cal-ripple { position: absolute; inset: 0; border-radius: 7px; box-shadow: 0 0 0 1.5px #e5484d; pointer-events: none; }
+/* done days lift a little under the pointer, with a small overshoot */
+@media (hover: hover) {
+  .pb-cal-day[data-done]:not([data-today]),
+  .pb-cal-day[data-frozen] { transition: scale 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .pb-cal-day[data-done]:not([data-today]):hover,
+  .pb-cal-day[data-frozen]:hover { scale: 1.14; }
+  .pb-cal-day[data-frozen] svg { transition: rotate 500ms cubic-bezier(0.34, 1.4, 0.64, 1); }
+  .pb-cal-day[data-frozen]:hover svg { rotate: 60deg; }
+}
 .pb-streak-label { margin: 12px 0 0; font-size: 13.5px; line-height: 19px; color: #6b6a66; }
 
 /* ---- Lesson: a card, two trays ---- */
@@ -3506,10 +3528,13 @@ body {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color 200ms, box-shadow 200ms;
+  transform-origin: 50% 100%;
+  transition: background-color 200ms, box-shadow 200ms, scale 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .pb-tray:hover { background: #f2f1ed; }
 .pb-tray[data-on] { box-shadow: inset 0 0 0 1px rgba(17, 17, 17, 0.1), inset 0 2px 4px rgba(17, 17, 17, 0.03); }
+/* a tray the dragged card is over opens up to take it */
+.pb-tray[data-hot] { scale: 1.025; background: #efeee9; box-shadow: inset 0 0 0 1.5px rgba(17, 17, 17, 0.22), inset 0 2px 4px rgba(17, 17, 17, 0.03); }
 .pb-tray:focus-visible { outline: 2px solid #e5484d; outline-offset: 2px; }
 .pb-tray-name { margin-bottom: 2px; font-size: 11.5px; font-weight: 600; color: #6b6a66; }
 .pb-chip {
@@ -3524,10 +3549,17 @@ body {
   white-space: nowrap;
 }
 .pb-chip--new {
+  position: relative;
+  z-index: 2;
   font-weight: 500;
   color: #111;
   box-shadow: 0 0 0 1.5px #111, 0 6px 14px -8px rgba(17, 17, 17, 0.35);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
+.pb-chip--new:active { cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) { .pb-chip--new { cursor: default; } }
 .pb-sort-why { position: absolute; left: 0; right: 0; top: 50%; translate: 0 -50%; margin: 0; font-size: 12.5px; line-height: 17px; color: #6b6a66; text-wrap: pretty; }
 .pb-sort-why b { font-weight: 600; color: #e5484d; }
 .pb-sort-why[data-right] b { color: #2a8a5a; }
@@ -3588,7 +3620,11 @@ body {
 }
 .pb-dot[data-side="speed"] { background: #2f6fe4; }
 .pb-dot[data-side="control"] { background: #e2a33a; }
-.pb-dot[data-hot] { scale: 1.3; box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(17, 17, 17, 0.2); z-index: 3; }
+.pb-dot[data-hot] { scale: 1.4; box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px rgba(17, 17, 17, 0.2); z-index: 3; }
+/* while one call is read, the rest step back */
+.pb-dot { transition: scale 260ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 180ms, filter 200ms; }
+.pb-plot[data-hovering] .pb-dot:not([data-hot]) { filter: saturate(0.35) opacity(0.45); }
+.pb-avg-ripple { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 1.5px #111; }
 /* the week's average: a ring on the line; this week's is you */
 .pb-avg {
   position: absolute;
