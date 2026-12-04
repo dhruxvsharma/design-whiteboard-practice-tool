@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Gochi_Hand } from "next/font/google";
 import "@fontsource/instrument-serif/400.css";
 import "@fontsource/instrument-serif/400-italic.css";
 import "./globals.css";
+import { Analytics } from "@vercel/analytics/next";
 
 // Landing page type (docs/landing-redesign-plan.md). Exposed as CSS variables only,
 // so the learner app keeps its own fonts until it gets its own pass.
@@ -32,7 +33,10 @@ export default function RootLayout({
       lang="en"
       className={`${geist.variable} ${geistMono.variable} ${marker.variable}`}
     >
-      <body>{children}</body>
+      <body>
+        {children}
+        <Analytics />
+      </body>
     </html>
   );
 }
