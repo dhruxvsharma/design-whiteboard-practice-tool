@@ -1,232 +1,532 @@
 "use client";
 
-import { AnimatePresence, motion, useInView, useReducedMotion } from "motion/react";
-import { ArrowRight } from "lucide-react";
+import {
+  AnimatePresence,
+  motion,
+  useAnimationFrame,
+  useInView,
+  useMotionValue,
+  useMotionValueEvent,
+  useReducedMotion,
+  useTransform,
+  type MotionValue,
+} from "motion/react";
+import { ArrowRight, Bell, Pause, Play, RotateCcw } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 
 /**
- * How it works: one round, start to finish, on one board.
+ * How it works: one round on the clock.
  *
- * Three steps on the left, one whiteboard on the right. Each step adds to the
- * same board, so by the last one the visitor has watched a round take shape:
- *  1. Question the brief: the brief, then two questions answered on stickies.
- *  2. Make the call: an assumption, a marker sketch, and the pair every
- *     decision has (what it optimizes for, what it gives up).
- *  3. See it marked up: the interviewer's red marker over that same work, a
- *     ring round the weak assumption (it ignores what step 1 learned) and a
- *     tick by the clear tradeoff. The hero's red-marker gesture, again.
+ * A whiteboard over a thirty-minute rail. Everything is driven by one value,
+ * the time into the round (`t`, in minutes): the board fills in left to right
+ * as the clock runs (questions, then the sketch, then the call), the bell goes
+ * at 30:00, and after it the interviewer's red marker goes over the same work,
+ * tracing the weak assumption back to the answer it ignored.
  *
- * Steps advance on their own while the section is in view, with a thin bar
- * running down under the active one (a nod to the interview clock). Hover or
- * focus pauses; clicking a step jumps to it. Earlier work stays on the board;
- * it clears only when the cycle starts over. Reduced motion: no auto-advance,
- * and each step shows its finished board at once.
+ * Because the board is a function of `t`, the rail is a real scrubber: drag
+ * back and the sketch un-draws, the stickies lift off. It plays once when it
+ * comes into view (about 17 seconds), holds while a mouse is over it, and ends
+ * on the finished board with a replay. Reduced motion: the finished board,
+ * no playback until asked, no springs.
  *
- * The board is drawn on a fixed artboard (wide 640 × 460, compact 340 × 540)
- * scaled to its column, so the composition holds at every width.
- * Styles: globals.css, "How it works".
+ * The board is a fixed artboard (wide 920 × 440, compact 340 × 750) scaled
+ * to its column. Styles: globals.css, "How it works".
  */
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-const MARKER_EASE = [0.65, 0, 0.35, 1] as const;
 
-const STEPS = [
+/** Board minutes: the round is 30, the markup after the bell is drawn as 4 more */
+const BELL = 30;
+const END = 34;
+
+const CHAPTERS = [
   {
-    title: "Question the brief",
-    text: "Every brief leaves things out on purpose. Ask the interviewer until you know who you’re designing for.",
-    hold: 6.5,
+    n: "01",
+    name: "Question",
+    title: "Question the brief.",
+    text: "It leaves things out on purpose. Ask until you know who you’re designing for.",
+    from: 0,
+    to: 5,
   },
   {
-    title: "Make the call",
-    text: "Sketch it, then say what you’re optimizing for and what you’re giving up.",
-    hold: 7,
+    n: "02",
+    name: "Sketch",
+    title: "Sketch it.",
+    text: "Most of the round goes here. Rough screens are fine; they only have to carry the idea.",
+    from: 5,
+    to: 22,
   },
   {
-    title: "See it marked up",
-    text: "Feedback on your reasoning, then how designers from Junior to Lead framed the same problem.",
-    hold: 8.5,
+    n: "03",
+    name: "Make the call",
+    title: "Make the call.",
+    text: "Name what you’re optimizing for, and what you’re giving up to get it.",
+    from: 22,
+    to: 30,
+  },
+  {
+    n: "",
+    name: "Marked up",
+    title: "See it marked up.",
+    text: "Your reasoning gets the red pen. Then see how designers from Junior to Lead framed the same brief.",
+    from: 30,
+    to: 34,
   },
 ] as const;
 
+/** How fast the board clock runs in each chapter, in board minutes per second */
+const SPEED = [1.6, 3.2, 2.2, 0.72];
+/** The beat the clock holds on the bell before the red pen comes out, ms */
+const BELL_HOLD = 650;
+
+/** When each thing lands on the board, in board minutes */
+const AT = {
+  brief: 0.15,
+  qa1: 1.6,
+  qa2: 3.4,
+  assume: 22.6,
+  opt: 25,
+  give: 27.2,
+  ring: [30.2, 30.95],
+  link: [31.0, 31.9],
+  head: [31.85, 32.0],
+  note: [31.7, 32.45],
+  tick: [32.55, 32.9],
+  senior: 33.1,
+} as const;
+
+/** The moments where something appears or the chapter changes. The board only
+    re-renders when `t` crosses one; strokes read `t` directly. */
+const EVENTS = [AT.brief, AT.qa1, AT.qa2, 5, 22, AT.assume, AT.opt, AT.give, BELL, AT.senior].sort((a, b) => a - b);
+const quantize = (v: number) => {
+  let q = -1;
+  for (const e of EVENTS) if (v >= e) q = e;
+  return q;
+};
+const chapterOf = (v: number) => (v < 5 ? 0 : v < 22 ? 1 : v < BELL ? 2 : 3);
+const clamp = (v: number) => Math.min(END, Math.max(0, v));
+
+/** Time left on the clock, mm:ss */
+function left(v: number) {
+  const s = Math.max(0, Math.ceil((BELL - v) * 60));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
 export function HowItWorks() {
-  const section = useRef<HTMLElement>(null);
-  const inView = useInView(section, { amount: 0.45 });
   const reduced = useReducedMotion() ?? false;
+  const stage = useRef<HTMLDivElement>(null);
+  const inView = useInView(stage, { amount: 0.35 });
 
-  // -1 is the cleared board between cycles
-  const [step, setStep] = useState(reduced ? 2 : -1);
-  const [started, setStarted] = useState(false);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [pinned, setPinned] = useState(false); // a click stops the tour
+  const t = useMotionValue(0);
+  const [q, setQ] = useState(-1);
+  const [minute, setMinute] = useState(0);
+  const [atEnd, setAtEnd] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [focus, setFocus] = useState<number | null>(null);
+  const started = useRef(false);
+  const dragging = useRef(false);
+  const bellWait = useRef(0);
 
+  useMotionValueEvent(t, "change", (v) => {
+    const nq = quantize(v);
+    setQ((p) => (p === nq ? p : nq));
+    setMinute((p) => (p === Math.floor(v) ? p : Math.floor(v)));
+    setAtEnd(v >= END);
+  });
+
+  // Reduced motion opens on the finished board
   useEffect(() => {
-    if (inView && !started) {
-      setStarted(true);
-      if (!reduced && !pinned) setStep(0);
+    if (reduced && !started.current) {
+      started.current = true;
+      t.set(END);
     }
-  }, [inView, started, reduced, pinned]);
+  }, [reduced, t]);
 
-  const next = useCallback(() => {
-    setStep((s) => {
-      if (s < STEPS.length - 1) return s + 1;
-      // Clear the board, then start over
-      window.setTimeout(() => setStep(0), 650);
-      return -1;
-    });
-  }, []);
+  // Plays once, the first time it is properly in view
+  useEffect(() => {
+    if (!inView || started.current || reduced) return;
+    const id = window.setTimeout(() => {
+      started.current = true;
+      setPlaying(true);
+    }, 350);
+    return () => window.clearTimeout(id);
+  }, [inView, reduced]);
 
-  const auto = !reduced && !pinned;
-  const running = auto && inView && !hovered && !focused && step >= 0;
+  useAnimationFrame((_, delta) => {
+    if (!playing || held || dragging.current || !inView) return;
+    const v = t.get();
+    if (v >= END) {
+      setPlaying(false);
+      return;
+    }
+    const dt = Math.min(delta, 50);
+    if (bellWait.current > 0) {
+      bellWait.current -= dt;
+      return;
+    }
+    let next = v + (SPEED[chapterOf(v)] * dt) / 1000;
+    if (v < BELL && next >= BELL) {
+      next = BELL;
+      bellWait.current = BELL_HOLD;
+    }
+    t.set(Math.min(END, next));
+  });
+
+  const seek = (v: number) => {
+    bellWait.current = 0;
+    t.set(clamp(v));
+  };
+  const toggle = () => {
+    if (atEnd) {
+      seek(0);
+      setPlaying(true);
+      return;
+    }
+    setPlaying((p) => !p);
+  };
+
+  const chapter = chapterOf(q);
+  const after = q >= BELL;
 
   return (
-    <section
-      ref={section}
-      id="how-it-works"
-      className="hw scroll-mt-24"
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocused(false);
-      }}
-    >
+    <section id="how-it-works" className="hw scroll-mt-24">
       <div className="hw-inner">
         <header className="hw-head">
-          <h2 className="hw-title">One round, start to finish.</h2>
-          <p className="hw-lead">About 30 minutes. Most of it is thinking.</p>
+          <div className="hw-head-copy">
+            <h2 className="hw-title">One round, start to finish.</h2>
+            <p className="hw-lead">Thirty minutes on the clock. Here’s where they go.</p>
+          </div>
+          <Link href="/challenges/split-the-restaurant-bill" className="hw-try">
+            Try this brief
+            <ArrowRight size={15} strokeWidth={2.25} aria-hidden />
+          </Link>
         </header>
 
-        <div className="hw-body">
-          <div className="hw-side">
-            <div className="hw-steps" role="tablist" aria-orientation="vertical" aria-label="Steps of a round">
-              {STEPS.map((s, i) => {
-                const on = i === Math.max(step, 0);
-                return (
-                  <button
-                    key={s.title}
-                    type="button"
-                    role="tab"
-                    id={`hw-tab-${i}`}
-                    aria-selected={on}
-                    aria-controls="hw-board"
-                    className="hw-step"
-                    data-on={on || undefined}
-                    data-done={i < step || undefined}
-                    onClick={() => {
-                      setPinned(true);
-                      setStep(i);
-                    }}
-                  >
-                    <span className="hw-step-title">{s.title}</span>
-                    <AnimatePresence initial={false}>
-                      {on && (
-                        <motion.span
-                          key="more"
-                          className="hw-step-more"
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: "auto", opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{
-                            height: { type: "spring", duration: 0.5, bounce: 0 },
-                            opacity: { duration: 0.25, ease: EASE },
-                          }}
-                        >
-                          <span className="hw-step-text">{s.text}</span>
-                          {auto && (
-                            <span className="hw-progress" aria-hidden>
-                              <i
-                                key={`${i}-${step}`}
-                                data-run={running || undefined}
-                                style={{ "--hold": `${s.hold}s` } as CSSProperties}
-                                onAnimationEnd={next}
-                              />
-                            </span>
-                          )}
-                        </motion.span>
-                      )}
-                    </AnimatePresence>
-                  </button>
-                );
-              })}
-            </div>
-            <Link href="/challenges/split-the-restaurant-bill" className="hw-try">
-              Try the restaurant bill brief
-              <ArrowRight size={15} strokeWidth={2.25} aria-hidden />
-            </Link>
+        <div
+          ref={stage}
+          className="hw-stage"
+          onPointerEnter={(e) => e.pointerType === "mouse" && setHeld(true)}
+          onPointerLeave={() => setHeld(false)}
+        >
+          <Board t={t} q={q} reduced={reduced} focus={focus} />
+
+          <div className="hw-rail">
+            <button
+              type="button"
+              className="hw-play"
+              onClick={toggle}
+              aria-label={atEnd ? "Replay the round" : playing ? "Pause the round" : "Play the round"}
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={atEnd ? "replay" : playing ? "pause" : "play"}
+                  className="hw-play-icon"
+                  initial={{ opacity: 0, scale: 0.6, filter: "blur(2px)" }}
+                  animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+                  exit={{ opacity: 0, scale: 0.6, filter: "blur(2px)" }}
+                  transition={{ type: "spring", duration: 0.3, bounce: 0.2 }}
+                >
+                  {atEnd ? (
+                    <RotateCcw size={15} strokeWidth={2.4} aria-hidden />
+                  ) : playing ? (
+                    <Pause size={14} strokeWidth={0} fill="currentColor" aria-hidden />
+                  ) : (
+                    <Play size={14} strokeWidth={0} fill="currentColor" aria-hidden />
+                  )}
+                </motion.span>
+              </AnimatePresence>
+            </button>
+
+            <Scrubber
+              t={t}
+              minute={minute}
+              chapter={chapter}
+              focus={focus}
+              setFocus={setFocus}
+              seek={seek}
+              onGrab={() => {
+                dragging.current = true;
+                setPlaying(false);
+              }}
+              onRelease={() => (dragging.current = false)}
+            />
+
+            <Clock t={t} after={after} />
           </div>
 
-          <Board step={step} reduced={reduced} />
+          <div className="hw-cap" aria-live="polite">
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.p
+                key={chapter}
+                initial={{ opacity: 0, y: 6, filter: "blur(3px)" }}
+                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                exit={{ opacity: 0, y: -6, filter: "blur(3px)" }}
+                transition={{ duration: 0.32, ease: EASE }}
+              >
+                <b>{CHAPTERS[chapter].title}</b> {CHAPTERS[chapter].text}
+              </motion.p>
+            </AnimatePresence>
+          </div>
         </div>
       </div>
     </section>
   );
 }
 
+/* ---------------- The rail ---------------- */
+
+const pct = (v: number) => `${(v / END) * 100}%`;
+
+function Scrubber({
+  t,
+  minute,
+  chapter,
+  focus,
+  setFocus,
+  seek,
+  onGrab,
+  onRelease,
+}: {
+  t: MotionValue<number>;
+  minute: number;
+  chapter: number;
+  focus: number | null;
+  setFocus: (n: number | null) => void;
+  seek: (v: number) => void;
+  onGrab: () => void;
+  onRelease: () => void;
+}) {
+  const track = useRef<HTMLDivElement>(null);
+  const [grabbed, setGrabbed] = useState(false);
+  const head = useTransform(t, (v) => pct(v));
+
+  const fromX = (x: number) => {
+    const r = track.current?.getBoundingClientRect();
+    if (!r) return 0;
+    return ((x - r.left) / r.width) * END;
+  };
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // a pointer the browser no longer tracks: scrub without capture
+    }
+    setGrabbed(true);
+    onGrab();
+    seek(fromX(e.clientX));
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    if (grabbed) seek(fromX(e.clientX));
+  };
+  const up = () => {
+    setGrabbed(false);
+    onRelease();
+  };
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 5 : 1;
+    const map: Record<string, number> = {
+      ArrowRight: t.get() + step,
+      ArrowUp: t.get() + step,
+      ArrowLeft: t.get() - step,
+      ArrowDown: t.get() - step,
+      PageUp: t.get() + 5,
+      PageDown: t.get() - 5,
+      Home: 0,
+      End: END,
+    };
+    if (!(e.key in map)) return;
+    e.preventDefault();
+    onGrab();
+    seek(Math.round(map[e.key]));
+    onRelease();
+  };
+
+  const c = CHAPTERS[chapter];
+  const valueText = minute >= BELL ? `After the bell: ${c.name.toLowerCase()}` : `${minute} of 30 minutes, ${c.name.toLowerCase()}`;
+
+  return (
+    <div className="hw-scrub" data-grabbed={grabbed || undefined}>
+      <div className="hw-chapters">
+        {CHAPTERS.map((ch, i) => (
+          <button
+            key={ch.name}
+            type="button"
+            className="hw-ch"
+            data-on={i === chapter || undefined}
+            data-after={i === 3 || undefined}
+            style={{ left: pct(ch.from), width: pct(ch.to - ch.from) }}
+            onClick={() => {
+              onGrab();
+              seek(ch.from + (i === 3 ? 0 : 0.001));
+              onRelease();
+            }}
+            onPointerEnter={() => setFocus(i)}
+            onPointerLeave={() => setFocus(null)}
+            onFocus={() => setFocus(i)}
+            onBlur={() => setFocus(null)}
+            aria-label={`Go to ${ch.title.replace(".", "")}`}
+          >
+            <span className="hw-ch-n">{ch.n || <Bell size={11} strokeWidth={2.4} aria-hidden />}</span>
+            <span className="hw-ch-name">{ch.name}</span>
+            {i < 3 && <span className="hw-ch-min">{ch.to - ch.from} min</span>}
+          </button>
+        ))}
+      </div>
+
+      <div
+        ref={track}
+        className="hw-track"
+        role="slider"
+        tabIndex={0}
+        aria-label="Time into the round"
+        aria-valuemin={0}
+        aria-valuemax={END}
+        aria-valuenow={minute}
+        aria-valuetext={valueText}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onKeyDown={key}
+      >
+        <span className="hw-ruler" aria-hidden />
+        {CHAPTERS.map((ch, i) => (
+          <Segment key={ch.name} t={t} from={ch.from} to={ch.to} after={i === 3} dim={focus !== null && focus !== i} />
+        ))}
+        <motion.span className="hw-head-at" style={{ left: head }} aria-hidden>
+          <span className="hw-knob" />
+        </motion.span>
+      </div>
+    </div>
+  );
+}
+
+function Segment({ t, from, to, after, dim }: { t: MotionValue<number>; from: number; to: number; after: boolean; dim: boolean }) {
+  const fill = useTransform(t, [from, to], [0, 1], { clamp: true });
+  return (
+    <span className="hw-seg" data-after={after || undefined} data-dim={dim || undefined} style={{ left: pct(from), width: pct(to - from) }} aria-hidden>
+      <motion.i style={{ scaleX: fill }} />
+    </span>
+  );
+}
+
+function Clock({ t, after }: { t: MotionValue<number>; after: boolean }) {
+  const text = useTransform(t, left);
+  return (
+    <div className="hw-clock" data-after={after || undefined} aria-hidden>
+      <AnimatePresence mode="popLayout" initial={false}>
+        {after ? (
+          <motion.span
+            key="time"
+            className="hw-clock-time"
+            initial={{ opacity: 0, scale: 1.5, rotate: -6 }}
+            animate={{ opacity: 1, scale: 1, rotate: -3 }}
+            exit={{ opacity: 0, scale: 0.8 }}
+            transition={{ type: "spring", duration: 0.45, bounce: 0.45 }}
+          >
+            Time.
+          </motion.span>
+        ) : (
+          <motion.span
+            key="left"
+            className="hw-clock-left"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.25, ease: EASE }}
+          >
+            <motion.span className="hw-clock-n">{text}</motion.span>
+            <span className="hw-clock-unit">left</span>
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /* ---------------- The board ---------------- */
 
 type Layout = "wide" | "compact";
-const ART = { wide: { w: 640, h: 492 }, compact: { w: 340, h: 690 } } as const;
+const ART = { wide: { w: 920, h: 440 }, compact: { w: 340, h: 760 } } as const;
 type Pos = { x: number; y: number; w?: number; h?: number; r?: number };
 type Place = Record<Layout, Pos>;
 
 const P = {
-  brief: { wide: { x: 28, y: 28, w: 236 }, compact: { x: 16, y: 16, w: 212 } },
-  qa1: { wide: { x: 292, y: 30, w: 152, r: -2.5 }, compact: { x: 14, y: 140, w: 150, r: -2.5 } },
-  qa2: { wide: { x: 464, y: 44, w: 148, r: 2 }, compact: { x: 178, y: 150, w: 146, r: 2 } },
-  assume: { wide: { x: 30, y: 176, w: 214, r: -1.5 }, compact: { x: 16, y: 270, w: 176, r: -1.5 } },
-  ring: { wide: { x: 12, y: 160, w: 250, h: 106 }, compact: { x: 2, y: 254, w: 204, h: 104 } },
-  note: { wide: { x: 60, y: 274 }, compact: { x: 18, y: 372 } },
-  tags: { wide: { x: 30, y: 312 }, compact: { x: 16, y: 528 } },
-  tick: { wide: { x: 270, y: 314 }, compact: { x: 262, y: 528 } },
-  senior: { wide: { x: 30, y: 396, w: 290 }, compact: { x: 16, y: 612, w: 308 } },
-  sketch: { wide: { x: 318, y: 176 }, compact: { x: 206, y: 266 } },
+  brief: { wide: { x: 26, y: 26, w: 244 }, compact: { x: 16, y: 16, w: 230 } },
+  qa1: { wide: { x: 24, y: 166, w: 148, r: -2.5 }, compact: { x: 14, y: 146, w: 150, r: -2.5 } },
+  qa2: { wide: { x: 118, y: 252, w: 160, r: 2 }, compact: { x: 176, y: 152, w: 150, r: 2 } },
+  sketch: { wide: { x: 322, y: 34 }, compact: { x: 22, y: 270 } },
+  assume: { wide: { x: 652, y: 36, w: 214, r: -1.5 }, compact: { x: 168, y: 284, w: 156, r: -1.5 } },
+  ring: { wide: { x: 634, y: 16, w: 252, h: 118 }, compact: { x: 150, y: 266, w: 190, h: 134 } },
+  link: { wide: { x: 0, y: 0, w: 920, h: 440 }, compact: { x: 0, y: 0, w: 340, h: 760 } },
+  note: { wide: { x: 368, y: 380 }, compact: { x: 158, y: 412 } },
+  call: { wide: { x: 652, y: 152, w: 214, r: 0.6 }, compact: { x: 16, y: 540, w: 308, r: 0.6 } },
+  tick: { wide: { x: 848, y: 158 }, compact: { x: 286, y: 546 } },
+  senior: { wide: { x: 640, y: 300, w: 262 }, compact: { x: 16, y: 670, w: 308 } },
 } satisfies Record<string, Place>;
+
+/* The interviewer's line from the answer that was given to the assumption that
+   ignored it: out of the sticky, under the sketch, up into the ring. */
+const LINK = {
+  wide: {
+    line: "M286 300 C360 374 520 384 590 322 C618 296 628 214 646 132",
+    head: "M636 141 L646 131 L651 145",
+  },
+  compact: null,
+};
 
 function useArtboard() {
   const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(640);
+  const [width, setWidth] = useState(920);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => setWidth(el.getBoundingClientRect().width);
+    // A zero reading (the element mid-layout) would scale the board to nothing
+    const measure = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setWidth(w);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const layout: Layout = width < 520 ? "compact" : "wide";
+  const layout: Layout = width < 600 ? "compact" : "wide";
   const art = ART[layout];
-  const scale = Math.min(1.12, width / art.w);
-  // Centred when the column is wider than the artboard at its largest
+  const scale = Math.min(1.16, width / art.w);
   const offset = Math.max(0, (width - art.w * scale) / 2);
   return { ref, layout, art, scale, offset };
 }
 
-function Board({ step, reduced }: { step: number; reduced: boolean }) {
+function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; reduced: boolean; focus: number | null }) {
   const { ref, layout, art, scale, offset } = useArtboard();
   const at = (p: Place): CSSProperties => {
     const v = p[layout];
-    return { left: v.x, top: v.y, width: v.w, height: v.h, "--r": `${v.r ?? 0}deg` } as CSSProperties;
+    return { left: v.x, top: v.y, width: v.w, height: v.h };
   };
-  const show = (n: number) => step >= n;
+  const rot = (p: Place) => (p[layout] as Pos).r ?? 0;
+  const on = (when: number) => q >= when;
+  const ring = P.ring[layout];
+  const link = LINK[layout];
+
+  // Which marker is out of the tray: black while drawing, red while marking up
+  const black = q >= 5 && q < BELL;
+  const red = q >= BELL && q < AT.senior;
 
   return (
-    <div
-      ref={ref}
-      id="hw-board"
-      role="tabpanel"
-      aria-labelledby={`hw-tab-${Math.max(step, 0)}`}
-      aria-label="The board after this step"
-      className="hw-board"
-      style={{ height: art.h * scale }}
-    >
-      <div className="ht-board-grid hw-board-grid" aria-hidden />
-      <div className="hw-art" style={{ width: art.w, height: art.h, left: offset, transform: `scale(${scale})` }}>
-        <AnimatePresence>
-          {show(0) && (
-            <Piece key="brief" style={at(P.brief)} delay={0} reduced={reduced} kind="card">
+    <div className="hw-whiteboard">
+      <div className="hw-frame">
+        <div ref={ref} className="hw-board" style={{ height: art.h * scale }}>
+          {layout === "wide" && <Ghosts />}
+          <div
+            className="hw-art"
+            data-focus={focus ?? undefined}
+            style={{ width: art.w, height: art.h, left: offset, transform: `scale(${scale})` }}
+          >
+            {/* 01: the brief, and what asking it got */}
+            <Piece on={on(AT.brief)} style={at(P.brief)} r={0} ch={0} reduced={reduced} kind="card">
               <div className="hw-brief">
                 <span className="hw-brief-title">Split the restaurant bill</span>
                 <span className="hw-brief-meta">Mid level · 30 min</span>
@@ -235,160 +535,186 @@ function Board({ step, reduced }: { step: number; reduced: boolean }) {
                 <span className="hw-line" style={{ width: "54%" }} />
               </div>
             </Piece>
-          )}
-          {show(0) && (
-            <Piece key="qa1" style={at(P.qa1)} delay={0.55} reduced={reduced} kind="sticky">
+            <Piece on={on(AT.qa1)} style={at(P.qa1)} r={rot(P.qa1)} ch={0} reduced={reduced} kind="sticky">
               <Sticky q="Who usually pays?" a="The organizer, upfront." />
             </Piece>
-          )}
-          {show(0) && (
-            <Piece key="qa2" style={at(P.qa2)} delay={0.95} reduced={reduced} kind="sticky">
+            <Piece on={on(AT.qa2)} style={at(P.qa2)} r={rot(P.qa2)} ch={0} reduced={reduced} kind="sticky">
               <Sticky q="Does everyone have the app?" a="1 in 4 don’t." />
             </Piece>
-          )}
 
-          {show(1) && (
-            <Piece key="assume" style={at(P.assume)} delay={0} reduced={reduced} kind="sticky">
+            {/* 02: the sketch, drawn as the clock runs */}
+            <div className="hw-abs" data-ch={1} style={at(P.sketch)}>
+              <SketchArt layout={layout} t={t} />
+            </div>
+
+            {/* 03: the call */}
+            <Piece on={on(AT.assume)} style={at(P.assume)} r={rot(P.assume)} ch={2} reduced={reduced} kind="sticky">
               <div className="hw-sticky">
                 <span className="hw-sticky-label">Assumption</span>
                 <span className="hw-sticky-q">Design for the person who paid.</span>
               </div>
             </Piece>
-          )}
-          {show(1) && (
-            <motion.div key="sketch" className="hw-abs" style={at(P.sketch)} exit={{ opacity: 0, transition: { duration: 0.25 } }}>
-              <SketchArt layout={layout} reduced={reduced} delay={0.35} />
-            </motion.div>
-          )}
-          {show(1) && (
-            <motion.div
-              key="tags"
-              className="hw-abs hw-tags"
-              style={at(P.tags)}
-              exit={{ opacity: 0, transition: { duration: 0.25 } }}
-            >
-              <Tag kind="opt" label="Optimizes for" text="getting paid back fast" delay={1.5} reduced={reduced} />
-              <Tag kind="give" label="Gives up" text="splitting by item" delay={1.68} reduced={reduced} />
-            </motion.div>
-          )}
+            <Piece on={on(AT.opt)} style={at(P.call)} r={rot(P.call)} ch={2} reduced={reduced} kind="card">
+              <div className="hw-call">
+                <span className="hw-call-row hw-call-row--opt">
+                  <i aria-hidden />
+                  <span className="hw-call-label">Optimizes for</span>
+                  <span className="hw-call-text">Getting paid back fast</span>
+                </span>
+                <motion.span
+                  className="hw-call-row hw-call-row--give"
+                  initial={false}
+                  animate={on(AT.give) ? { opacity: 1, x: 0 } : { opacity: 0, x: -6 }}
+                  transition={reduced ? { duration: 0 } : { duration: 0.35, ease: EASE }}
+                >
+                  <i aria-hidden />
+                  <span className="hw-call-label">Gives up</span>
+                  <span className="hw-call-text">Splitting by item</span>
+                </motion.span>
+              </div>
+            </Piece>
 
-          {show(2) && (
-            <motion.svg
-              key="ring"
-              className="hw-abs hw-ring"
+            {/* After the bell: the red pen */}
+            <svg
+              className="hw-abs hw-ink"
+              data-ch={3}
               style={at(P.ring)}
-              viewBox={`0 0 ${P.ring[layout].w} ${P.ring[layout].h}`}
-              exit={{ opacity: 0, transition: { duration: 0.25 } }}
+              viewBox={`0 0 ${ring.w} ${ring.h}`}
               aria-hidden
             >
-              <motion.path
-                d={ring(P.ring[layout].w, P.ring[layout].h)}
-                fill="none"
-                stroke="#e5484d"
-                strokeWidth={2.4}
-                strokeLinecap="round"
-                {...drawn(0.25, 0.7, reduced)}
-              />
-            </motion.svg>
-          )}
-          {show(2) && (
-            <motion.span
-              key="note"
-              className="hw-abs hw-note v2-marker"
-              style={at(P.note)}
-              initial={reduced ? false : { opacity: 0, y: 3 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, transition: { duration: 0.25 } }}
-              transition={{ duration: 0.35, ease: EASE, delay: reduced ? 0 : 1.0 }}
-            >
+              <Stroke t={t} span={AT.ring} d={ringPath(ring.w ?? 0, ring.h ?? 0)} width={2.4} />
+            </svg>
+            {link && (
+              <svg className="hw-abs hw-ink" data-ch={3} style={at(P.link)} viewBox={`0 0 ${art.w} ${art.h}`} aria-hidden>
+                <Stroke t={t} span={AT.link} d={link.line} width={2.2} />
+                <Stroke t={t} span={AT.head} d={link.head} width={2.2} />
+              </svg>
+            )}
+            <Note t={t} style={at(P.note)} layout={layout}>
               what about the 1 in 4?
-            </motion.span>
-          )}
-          {show(2) && (
-            <motion.svg
-              key="tick"
-              className="hw-abs hw-tick"
-              style={at(P.tick)}
-              viewBox="0 0 34 30"
-              exit={{ opacity: 0, transition: { duration: 0.25 } }}
-              aria-hidden
-            >
-              <motion.path
-                d="M4 16 C8 19 11 23 13 26 C17 17 23 9 31 3"
-                fill="none"
-                stroke="#e5484d"
-                strokeWidth={2.6}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                {...drawn(1.65, 0.4, reduced)}
-              />
-            </motion.svg>
-          )}
-          {show(2) && (
-            <Piece key="senior" style={at(P.senior)} delay={2.1} reduced={reduced} kind="card">
+            </Note>
+            <svg className="hw-abs hw-ink hw-tick" data-ch={3} style={at(P.tick)} viewBox="0 0 34 30" aria-hidden>
+              <Stroke t={t} span={AT.tick} d="M4 16 C8 19 11 23 13 26 C17 17 23 9 31 3" width={2.6} />
+            </svg>
+            <Piece on={on(AT.senior)} style={at(P.senior)} r={0} ch={3} reduced={reduced} kind="card">
               <div className="hw-compare">
                 <span className="hw-compare-level">Senior</span>
                 <span className="hw-compare-text">The product is the awkward moment of asking, not the arithmetic.</span>
               </div>
             </Piece>
-          )}
-        </AnimatePresence>
+          </div>
+        </div>
+      </div>
+
+      {/* The ledge under the board, and what's lying on it */}
+      <div className="hw-tray" aria-hidden>
+        <span className="hw-pen hw-pen--black" data-out={black || undefined} />
+        <span className="hw-pen hw-pen--red" data-out={red || undefined} />
+        <span className="hw-eraser" />
       </div>
     </div>
   );
 }
 
+/** Faint traces of earlier rounds, never quite wiped */
+function Ghosts() {
+  return (
+    <svg className="hw-ghosts" viewBox="0 0 920 440" preserveAspectRatio="none" aria-hidden>
+      <g fill="none" stroke="#111" strokeWidth={14} strokeLinecap="round">
+        <path d="M720 404 C770 392 830 398 884 384" />
+        <path d="M40 410 C90 402 140 408 196 398" />
+      </g>
+    </svg>
+  );
+}
+
 /** A loose marker ellipse round a w × h box, overshooting its start like a real one */
-function ring(w: number, h: number) {
+function ringPath(w: number, h: number) {
   const X = (v: number) => ((v / 100) * w).toFixed(1);
   const Y = (v: number) => ((v / 100) * h).toFixed(1);
   return `M${X(30)} ${Y(7)} C${X(62)} ${Y(0)} ${X(96)} ${Y(8)} ${X(97)} ${Y(44)} C${X(98)} ${Y(82)} ${X(70)} ${Y(95)} ${X(40)} ${Y(93)} C${X(12)} ${Y(91)} ${X(2)} ${Y(72)} ${X(3)} ${Y(48)} C${X(4)} ${Y(22)} ${X(22)} ${Y(8)} ${X(52)} ${Y(6)}`;
 }
 
-/** A marker stroke being drawn: pen down at `delay`, across `dur` seconds */
-function drawn(delay: number, dur: number, reduced: boolean) {
-  return {
-    initial: reduced ? false : { pathLength: 0, opacity: 0 },
-    animate: { pathLength: 1, opacity: 1 },
-    transition: {
-      pathLength: { duration: dur, ease: MARKER_EASE, delay: reduced ? 0 : delay },
-      opacity: { duration: 0.01, delay: reduced ? 0 : delay },
-    },
-  } as const;
+/** A marker stroke whose length is the clock: drawn between span[0] and span[1] */
+function Stroke({
+  t,
+  span,
+  d,
+  width,
+  ink = "#e5484d",
+}: {
+  t: MotionValue<number>;
+  span: readonly [number, number];
+  d: string;
+  width: number;
+  ink?: string;
+}) {
+  const pathLength = useTransform(t, [span[0], span[1]], [0, 1], { clamp: true });
+  const opacity = useTransform(t, (v) => (v > span[0] ? 1 : 0));
+  return (
+    <motion.path
+      d={d}
+      fill="none"
+      stroke={ink}
+      strokeWidth={width}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ pathLength, opacity }}
+    />
+  );
+}
+
+/** The interviewer's words, written left to right as the clock runs */
+function Note({ t, style, layout, children }: { t: MotionValue<number>; style: CSSProperties; layout: Layout; children: ReactNode }) {
+  const clip = useTransform(t, (v) => {
+    const p = Math.min(1, Math.max(0, (v - AT.note[0]) / (AT.note[1] - AT.note[0])));
+    return `inset(-8px ${((1 - p) * 100).toFixed(1)}% -8px -8px)`;
+  });
+  return (
+    <motion.span className="hw-abs hw-note v2-marker" data-ch={3} data-layout={layout} style={{ ...style, clipPath: clip }}>
+      {children}
+    </motion.span>
+  );
 }
 
 /**
- * Something placed on the board: it comes down from just above, a touch
- * larger and more turned, and settles at its own angle.
+ * Something placed on the board: it comes down from just above, a touch larger
+ * and more turned, and settles at its own angle. Scrubbing back lifts it off.
  */
 function Piece({
+  on,
   style,
-  delay,
+  r,
+  ch,
   reduced,
   kind,
   children,
 }: {
+  on: boolean;
   style: CSSProperties;
-  delay: number;
+  r: number;
+  ch: number;
   reduced: boolean;
   kind: "card" | "sticky";
   children: ReactNode;
 }) {
-  const r = parseFloat(String((style as Record<string, string>)["--r"] ?? "0"));
   return (
-    <motion.div
-      className={`hw-abs hw-piece hw-piece--${kind}`}
-      style={style}
-      initial={reduced ? false : { opacity: 0, y: -14, scale: 1.05, rotate: r + (r < 0 ? -3 : 3) }}
-      animate={{ opacity: 1, y: 0, scale: 1, rotate: r }}
-      exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.25, ease: EASE } }}
-      transition={{
-        default: { type: "spring", duration: 0.6, bounce: 0.25, delay: reduced ? 0 : delay },
-        opacity: { duration: 0.2, ease: EASE, delay: reduced ? 0 : delay },
-      }}
-    >
-      {children}
-    </motion.div>
+    <div className="hw-abs" data-ch={ch} style={style}>
+      <motion.div
+        className={`hw-piece hw-piece--${kind}`}
+        initial={false}
+        animate={on ? { opacity: 1, y: 0, scale: 1, rotate: r } : { opacity: 0, y: -16, scale: 1.06, rotate: r + (r < 0 ? -4 : 4) }}
+        transition={
+          reduced
+            ? { duration: 0 }
+            : on
+              ? { default: { type: "spring", duration: 0.6, bounce: 0.32 }, opacity: { duration: 0.18, ease: EASE } }
+              : { duration: 0.2, ease: EASE }
+        }
+      >
+        {children}
+      </motion.div>
+    </div>
   );
 }
 
@@ -398,24 +724,6 @@ function Sticky({ q, a }: { q: string; a: string }) {
       <span className="hw-sticky-q">{q}</span>
       <span className="hw-sticky-a">{a}</span>
     </div>
-  );
-}
-
-function Tag({ kind, label, text, delay, reduced }: { kind: "opt" | "give"; label: string; text: string; delay: number; reduced: boolean }) {
-  return (
-    <motion.span
-      className={`hw-tag hw-tag--${kind}`}
-      initial={reduced ? false : { opacity: 0, scale: 0.92, x: -6 }}
-      animate={{ opacity: 1, scale: 1, x: 0 }}
-      transition={{
-        default: { type: "spring", duration: 0.45, bounce: 0.2, delay: reduced ? 0 : delay },
-        opacity: { duration: 0.2, delay: reduced ? 0 : delay },
-      }}
-      style={{ originX: 0 }}
-    >
-      <i aria-hidden />
-      <span className="hw-tag-label">{label}</span> {text}
-    </motion.span>
   );
 }
 
@@ -437,17 +745,31 @@ const PHONE_2 = [
   "M210 140 L268 139 M220 152 L258 152",
   "M202 202 C202 196 205 194 211 194 L268 193 C274 193 277 196 277 202 C277 208 274 211 268 211 L211 211 C205 211 202 208 202 202",
 ];
+const OUTLINES = new Set([PHONE_1[0], PHONE_2[0]]);
 
-function SketchArt({ layout, reduced, delay }: { layout: Layout; reduced: boolean; delay: number }) {
-  const strokes = layout === "wide" ? [...PHONE_1, ...ARROW, ...PHONE_2] : PHONE_1;
+/** The sketch spans most of chapter 02: pen down at 5:36, done by about 20:00 */
+const SKETCH = [5.6, 20.2] as const;
+
+/** Each stroke's span on the clock: outlines take longer than the marks inside them */
+function spansFor(strokes: string[]) {
+  const weights = strokes.map((d) => (OUTLINES.has(d) ? 2.2 : 1));
+  const total = weights.reduce((a, b) => a + b, 0);
+  const ends = weights.map((_, i) => weights.slice(0, i + 1).reduce((a, b) => a + b, 0) / total);
+  const at = (f: number) => SKETCH[0] + (SKETCH[1] - SKETCH[0]) * f;
+  return ends.map((e, i) => [at(i ? ends[i - 1] : 0), at(e)] as [number, number]);
+}
+const STROKES = { wide: [...PHONE_1, ...ARROW, ...PHONE_2], compact: PHONE_1 };
+const SPANS = { wide: spansFor(STROKES.wide), compact: spansFor(STROKES.compact) };
+
+function SketchArt({ layout, t }: { layout: Layout; t: MotionValue<number> }) {
+  const strokes = STROKES[layout];
+  const spans = SPANS[layout];
   const w = layout === "wide" ? 302 : 126;
   return (
     <svg className="hw-sketch" width={w} height={244} viewBox={`0 0 ${w} 244`} aria-hidden>
-      <g fill="none" stroke="#1d1d1c" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-        {strokes.map((d, i) => (
-          <motion.path key={i} d={d} {...drawn(delay + i * 0.07, i === 0 || d === PHONE_2[0] ? 0.55 : 0.28, reduced)} />
-        ))}
-      </g>
+      {strokes.map((d, i) => (
+        <Stroke key={i} t={t} span={spans[i]} d={d} width={2.2} ink="#1d1d1c" />
+      ))}
     </svg>
   );
 }
