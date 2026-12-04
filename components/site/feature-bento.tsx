@@ -15,8 +15,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
  *                                                           the answer fades in                      from a chip or the mic
  *   Sketch       1 × 1   one sketch, canvas or paper        two screens and a flow draw in, then     switch canvas / paper
  *                                                           the page is photographed
- *   Critique     2 × 1   the rubric as a web, a readout     rings ripple out, the shape springs      point at a criterion: its
- *                                                           open, the weak score is circled          score and note; grow a senior's
+ *   Critique     2 × 1   your scores against a level's,     your shape springs open, the level's     point at a criterion: both
+ *                       on one web                          grows out of it, the gap is marked       scores; pick who to compare with
  *   Clock        1 × 1   the one tinted tile                ticks down while in view                 start a round
  *   Levels       1 × 2   four steps, Junior to Lead         the selection climbs to Senior           hover or tap a step
  *
@@ -56,7 +56,7 @@ export function FeatureBento() {
           <Tile area="levels" title="See how every level answers." text="Junior to Lead, on the brief you just did.">
             <Levels go={go} reduced={reduced} delay={LEAD + STEP * 2} />
           </Tile>
-          <Tile area="crit" title="Critique on your reasoning." text="Five criteria from the rubric, and the one thing to fix first. Never your pixels.">
+          <Tile area="crit" title="Critique on your reasoning." text="Five criteria, side by side with how each level did on the same brief. Never your pixels.">
             <Critique go={go} reduced={reduced} delay={LEAD + STEP * 3} />
           </Tile>
           <ClockTile go={go} reduced={reduced} delay={LEAD + STEP * 4} />
@@ -595,13 +595,20 @@ function Sketch({ go, reduced, delay }: Beat) {
 /* ---------------- Critique ---------------- */
 
 // The rubric's five criteria (lib/rubric.ts), clockwise from the top: your
-// scores on the bill brief, a senior's on the same brief, what the critic wrote.
+// scores on the bill brief, and what the critic wrote beside each.
 const CRITERIA = [
-  { label: "Communication", you: 4, senior: 4.5, note: "Answer first. Good." },
-  { label: "Framing", you: 4.2, senior: 4.6, note: "Clear user, clear why." },
-  { label: "Tradeoffs", you: 1.8, senior: 4.4, note: "Say what you gave up." },
-  { label: "Feasibility", you: 3, senior: 4.1, note: "Name what you'd cut." },
-  { label: "Priorities", you: 3.4, senior: 4.5, note: "Sharpen the why." },
+  { label: "Communication", you: 4, note: "Answer first. Good." },
+  { label: "Framing", you: 4.2, note: "Clear user, clear why." },
+  { label: "Tradeoffs", you: 1.8, note: "Say what you gave up." },
+  { label: "Feasibility", you: 3, note: "Name what you'd cut." },
+  { label: "Priorities", you: 3.4, note: "Sharpen the why." },
+];
+// How a designer at each level scored on the same brief, in the same order
+const PEERS = [
+  { name: "Junior", scores: [2.8, 3, 1.6, 2.4, 2.6] },
+  { name: "Mid", scores: [3.5, 3.8, 2.9, 3.2, 3.3] },
+  { name: "Senior", scores: [4.5, 4.6, 4.4, 4.1, 4.5] },
+  { name: "Lead", scores: [4.7, 4.8, 4.8, 4.6, 4.9] },
 ];
 const WEAK = 2; // the one to fix first
 const UNIT = 15; // svg units per point; the outer ring is 5
@@ -610,6 +617,7 @@ const AXIS = CRITERIA.map((_, i) => {
   return [Math.cos(a), Math.sin(a)] as const;
 });
 const point = (i: number, v: number) => [AXIS[i][0] * v * UNIT, AXIS[i][1] * v * UNIT] as const;
+const floor = (v: number) => Math.max(0.05, v);
 
 /** A closed curve through the five points (Catmull-Rom, eased a little so it
  *  doesn't bulge far past the scores) */
@@ -630,284 +638,332 @@ function blob(vals: number[]) {
   return `${d}Z`;
 }
 const YOU = CRITERIA.map((c) => c.you);
-const SENIOR = CRITERIA.map((c) => c.senior);
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** The red arrow on the weak axis: out of the marker circle round your score,
+ *  up to where the level you're comparing with landed */
+function gapArrow(to: number) {
+  const [ux, uy] = AXIS[WEAK];
+  const from = YOU[WEAK] + 1.1;
+  const end = Math.max(from, to - 0.3);
+  const [x1, y1] = point(WEAK, from);
+  const [x2, y2] = point(WEAK, end);
+  const nx = -uy;
+  const ny = ux;
+  const h = (s: number) => `${(x2 - ux * 6 + nx * 3.6 * s).toFixed(1)} ${(y2 - uy * 6 + ny * 3.6 * s).toFixed(1)}`;
+  return `M${x1.toFixed(1)} ${y1.toFixed(1)} L${x2.toFixed(1)} ${y2.toFixed(1)} M${h(1)} L${x2.toFixed(1)} ${y2.toFixed(1)} L${h(-1)}`;
+}
 
 function Critique({ go, reduced, delay }: Beat) {
-  const [senior, setSenior] = useState(false);
+  const [peer, setPeer] = useState(2); // Senior
   const [active, setActive] = useState(WEAK);
+  const [shown, setShown] = useState(reduced); // the level's shape is on the web
   const t = (s: number) => (reduced ? 0 : s);
 
   // grow: your shape opens out from the centre, past its scores and back.
-  // reach: the senior's shape grows out of yours to where a senior lands.
+  // l0–l4: the level's scores, which start on yours and grow out of it.
   const grow = useMotionValue(reduced ? 1 : 0);
-  const reach = useMotionValue(0);
+  const l = [useMotionValue(YOU[0]), useMotionValue(YOU[1]), useMotionValue(YOU[2]), useMotionValue(YOU[3]), useMotionValue(YOU[4])];
+
   useEffect(() => {
     if (!go) return;
     if (reduced) {
       grow.set(1);
-      return;
+      const id = window.setTimeout(() => setShown(true), 0);
+      return () => clearTimeout(id);
     }
     const a = animate(grow, 1, { type: "spring", duration: 1.1, bounce: 0.38, delay: delay + 0.35 });
-    return () => a.stop();
+    const id = window.setTimeout(() => setShown(true), (delay + 1.55) * 1000);
+    return () => {
+      a.stop();
+      clearTimeout(id);
+    };
   }, [go, reduced, delay, grow]);
+
   useEffect(() => {
+    if (!shown) return;
+    const target = PEERS[peer].scores;
     if (reduced) {
-      reach.set(senior ? 1 : 0);
+      l.forEach((m, i) => m.set(target[i]));
       return;
     }
-    const a = senior
-      ? animate(reach, 1, { type: "spring", duration: 0.8, bounce: 0.32 })
-      : animate(reach, 0, { duration: 0.32, ease: [0.4, 0, 0.2, 1] });
-    return () => a.stop();
-  }, [senior, reduced, reach]);
+    const runs = l.map((m, i) => animate(m, target[i], { type: "spring", duration: 0.8, bounce: 0.3, delay: i * 0.035 }));
+    return () => runs.forEach((a) => a.stop());
+    // l is five stable motion values
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, peer, reduced]);
 
-  const youPath = useTransform(grow, (g) => blob(YOU.map((v) => Math.max(0.05, v * g))));
-  const seniorPath = useTransform([grow, reach], ([g, r]: number[]) =>
-    blob(YOU.map((v, i) => Math.max(0.05, lerp(v, SENIOR[i], r) * g))),
-  );
+  const youPath = useTransform(grow, (g) => blob(YOU.map((v) => floor(v * g))));
+  const peerPath = useTransform([grow, ...l], ([g, ...v]: number[]) => blob(v.map((x) => floor(x * g))));
+  const gapPath = useTransform(l[WEAK], gapArrow);
 
-  // the score counts up once, on arrival; after that it just changes
-  const [arrived, setArrived] = useState(reduced);
-  useEffect(() => {
-    if (!go || reduced) return;
-    const id = window.setTimeout(() => setArrived(true), (delay + 1.3) * 1000);
-    return () => clearTimeout(id);
-  }, [go, reduced, delay]);
+  const pick = (i: number) => {
+    setPeer(i);
+    setShown(true);
+  };
 
   const c = CRITERIA[active];
   const weak = active === WEAK;
-  const circleAt = delay + 1.25;
+  const theirs = PEERS[peer].scores[active];
+  const behind = PEERS[peer].scores[WEAK] - YOU[WEAK] > 0.6;
+  const circleAt = delay + 1.2;
 
   return (
-    <div className="fb-crit" data-senior={senior || undefined}>
-      {/* the readout: the criterion in focus, its score, the critic's line */}
-      <div className="fb-read" aria-live="polite">
+    <div className="fb-crit">
+      {/* the readout: one criterion, you against the level, the critic's line */}
+      <motion.div
+        className="fb-read"
+        aria-live="polite"
+        initial={reduced ? false : { opacity: 0, y: 8 }}
+        animate={go ? { opacity: 1, y: 0 } : { opacity: 0, y: 8 }}
+        transition={{ duration: 0.45, ease: EASE, delay: t(delay + 0.3) }}
+      >
         <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div
+          <motion.span
             key={active}
-            className="fb-read-in"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10, filter: "blur(4px)" }}
-            animate={go ? { opacity: 1, y: 0, filter: "blur(0px)" } : { opacity: 0, y: 10 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8, filter: "blur(4px)", transition: { duration: 0.16 } }}
-            transition={{
-              type: "spring",
-              duration: 0.45,
-              bounce: 0.3,
-              // the first time, it arrives with the count (each value
-              // transition carries its own delay; they don't inherit it)
-              delay: arrived ? 0 : t(delay + 0.35),
-              opacity: { duration: 0.2, delay: arrived ? 0 : t(delay + 0.35) },
-              filter: { duration: 0.2, delay: arrived ? 0 : t(delay + 0.35) },
-            }}
+            className="fb-read-head"
+            data-weak={weak || undefined}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.24, ease: EASE }}
           >
-            <span className="fb-read-head" data-weak={weak || undefined}>
-              {weak && <span className="fb-read-flag" aria-hidden />}
-              {weak ? `Fix first · ${c.label}` : c.label}
-            </span>
-            <span className="fb-read-score">
-              <Tally to={c.you} go={go} reduced={reduced || arrived} delay={delay + 0.4} />
-              <span className="fb-read-of">/5</span>
-              <motion.span
-                className="fb-read-senior"
-                initial={false}
-                animate={senior ? { opacity: 1, scale: 1, x: 0 } : { opacity: 0, scale: 0.7, x: -6 }}
-                transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.45, bounce: 0.45, delay: senior ? 0.25 : 0 }}
-                style={{ originX: 0 }}
-              >
-                Senior {c.senior.toFixed(1)}
-              </motion.span>
-            </span>
-            <span className="v2-marker fb-read-note">{c.note}</span>
-          </motion.div>
+            {weak && <span className="fb-read-flag" aria-hidden />}
+            {weak ? `Fix first · ${c.label}` : c.label}
+          </motion.span>
         </AnimatePresence>
-      </div>
 
-      {/* a legend that is also the switch */}
-      <button
-        type="button"
-        className="fb-vs"
-        aria-pressed={senior}
-        title={senior ? "Hide the senior's answer" : "Compare with a senior's answer"}
-        onClick={() => setSenior((s) => !s)}
-      >
-        <span className="fb-vs-item">
-          <span className="fb-vs-key fb-vs-key--you" aria-hidden />
-          You
-        </span>
-        <span className="fb-vs-item fb-vs-item--senior">
-          <span className="fb-vs-key fb-vs-key--senior" aria-hidden />
-          Senior
-        </span>
-      </button>
+        <div className="fb-read-nums">
+          <span className="fb-read-num">
+            <Num to={c.you} from={0} go={go} reduced={reduced} delay={delay + 0.4} />
+            <span className="fb-read-who">
+              <i className="fb-key" aria-hidden />
+              You
+            </span>
+          </span>
+          <motion.span
+            className="fb-read-num fb-read-num--peer"
+            initial={false}
+            animate={shown ? { opacity: 1, x: 0 } : { opacity: 0, x: -10 }}
+            transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.5, bounce: 0.3 }}
+          >
+            <Num to={theirs} from={c.you} go={shown} reduced={reduced} delay={0.05} />
+            <span className="fb-read-who">
+              <i className="fb-key fb-key--peer" aria-hidden />
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={peer}
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -5 }}
+                  transition={{ duration: 0.2, ease: EASE }}
+                >
+                  {PEERS[peer].name}
+                </motion.span>
+              </AnimatePresence>
+            </span>
+          </motion.span>
+        </div>
 
-      <svg
-        className="fb-web"
-        viewBox="-132 -104 264 212"
-        role="group"
-        aria-label="Your critique scores. Point at a criterion to read its note."
-        onPointerLeave={(e) => e.pointerType === "mouse" && setActive(WEAK)}
-      >
-        <defs>
-          <linearGradient id="fb-web-you" x1="0" y1="-1" x2="0" y2="1" gradientUnits="objectBoundingBox">
-            <stop offset="0" stopColor="#1d1d1c" stopOpacity="0.2" />
-            <stop offset="1" stopColor="#1d1d1c" stopOpacity="0.05" />
-          </linearGradient>
-          <linearGradient id="fb-web-senior" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#2f6fe4" stopOpacity="0.16" />
-            <stop offset="1" stopColor="#2f6fe4" stopOpacity="0.04" />
-          </linearGradient>
-        </defs>
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.span
+            key={active}
+            className="v2-marker fb-read-note"
+            data-weak={weak || undefined}
+            initial={{ opacity: 0, y: 4, rotate: -1.5 }}
+            animate={{ opacity: 1, y: 0, rotate: -1.5 }}
+            exit={{ opacity: 0, transition: { duration: 0.1 } }}
+            transition={{ type: "spring", duration: 0.4, bounce: 0.35 }}
+          >
+            {c.note}
+          </motion.span>
+        </AnimatePresence>
+      </motion.div>
 
-        {/* rings: tinted bands that deepen toward the centre, rippling out on arrival */}
-        {[5, 4, 3, 2, 1].map((k) => (
-          <motion.circle
-            key={k}
-            className="fb-web-ring"
-            r={k * UNIT}
-            initial={reduced ? false : { opacity: 0, scale: 0.7 }}
-            animate={go ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.7 }}
-            transition={{ type: "spring", duration: 0.7, bounce: 0.3, delay: t(delay + 0.05 + (k - 1) * 0.05) }}
-          />
-        ))}
-        {AXIS.map((_, i) => {
-          const [x, y] = point(i, 5);
-          return (
-            <g key={i} className="fb-web-axis" data-on={active === i || undefined}>
-              <motion.line
-                x1={0}
-                y1={0}
-                x2={x}
-                y2={y}
-                initial={reduced ? false : { pathLength: 0 }}
-                animate={{ pathLength: go ? 1 : 0 }}
-                transition={{ duration: 0.5, ease: EASE, delay: t(delay + 0.3 + i * 0.04) }}
-              />
-              <circle className="fb-web-tip" cx={x} cy={y} r={2.2} />
-            </g>
-          );
-        })}
+      <div className="fb-crit-chart">
+        <svg
+          className="fb-web"
+          viewBox="-133 -93 260 172"
+          role="group"
+          aria-label="Your scores and a level's on the same brief. Point at a criterion to read its scores."
+          onPointerLeave={(e) => e.pointerType === "mouse" && setActive(WEAK)}
+        >
+          <defs>
+            <linearGradient id="fb-web-you" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#1d1d1c" stopOpacity="0.16" />
+              <stop offset="1" stopColor="#1d1d1c" stopOpacity="0.05" />
+            </linearGradient>
+            <linearGradient id="fb-web-peer" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#2f6fe4" stopOpacity="0.14" />
+              <stop offset="1" stopColor="#2f6fe4" stopOpacity="0.03" />
+            </linearGradient>
+          </defs>
 
-        <motion.path className="fb-web-senior" d={seniorPath} initial={false} animate={{ opacity: senior ? 1 : 0 }} transition={{ duration: reduced ? 0 : senior ? 0.15 : 0.3 }} />
-        <motion.path className="fb-web-you" d={youPath} />
+          {/* rings: tinted bands that deepen toward the centre, rippling out on arrival */}
+          {[5, 4, 3, 2, 1].map((k) => (
+            <motion.circle
+              key={k}
+              className="fb-web-ring"
+              r={k * UNIT}
+              initial={reduced ? false : { opacity: 0, scale: 0.7 }}
+              animate={go ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.7 }}
+              transition={{ type: "spring", duration: 0.7, bounce: 0.3, delay: t(delay + 0.05 + (k - 1) * 0.05) }}
+            />
+          ))}
+          {AXIS.map((_, i) => {
+            const [x, y] = point(i, 5);
+            return (
+              <g key={i} className="fb-web-axis" data-on={active === i || undefined}>
+                <motion.line
+                  x1={0}
+                  y1={0}
+                  x2={x}
+                  y2={y}
+                  initial={reduced ? false : { pathLength: 0 }}
+                  animate={{ pathLength: go ? 1 : 0 }}
+                  transition={{ duration: 0.5, ease: EASE, delay: t(delay + 0.3 + i * 0.04) }}
+                />
+              </g>
+            );
+          })}
 
-        {/* the marker goes round the score to fix */}
-        <g transform={`translate(${point(WEAK, YOU[WEAK])[0].toFixed(1)} ${point(WEAK, YOU[WEAK])[1].toFixed(1)})`}>
+          {/* the level's shape, then yours on top of it */}
           <motion.path
-            className="fb-web-circle"
-            d="M-10 -9 C1 -16 16 -9 15 2 C14 13 0 16 -9 13 C-17 9 -16 -4 -9 -9 C-5 -12 1 -13 6 -12"
-            initial={reduced ? false : { pathLength: 0, opacity: 0 }}
-            animate={go ? { pathLength: 1, opacity: 1 } : { pathLength: 0, opacity: 0 }}
-            transition={{ pathLength: { duration: 0.5, ease: MARKER, delay: t(circleAt) }, opacity: { duration: 0.01, delay: t(circleAt) } }}
+            className="fb-web-peer"
+            d={peerPath}
+            initial={false}
+            animate={{ opacity: shown ? 1 : 0 }}
+            transition={{ duration: reduced ? 0 : 0.2 }}
           />
-        </g>
+          <motion.path className="fb-web-you" d={youPath} />
 
-        {CRITERIA.map((cr, i) => (
-          <Vertex
-            key={cr.label}
-            i={i}
-            grow={grow}
-            reach={reach}
-            go={go}
-            reduced={reduced}
-            delay={delay + 0.9 + i * 0.05}
-            on={active === i}
-            senior={senior}
-            first={!arrived}
+          {/* the marker: round the score to fix, then an arrow to where the level got */}
+          <g transform={`translate(${point(WEAK, YOU[WEAK])[0].toFixed(1)} ${point(WEAK, YOU[WEAK])[1].toFixed(1)})`}>
+            <motion.path
+              className="fb-web-mark"
+              d="M-10 -9 C1 -16 16 -9 15 2 C14 13 0 16 -9 13 C-17 9 -16 -4 -9 -9 C-5 -12 1 -13 6 -12"
+              initial={reduced ? false : { pathLength: 0, opacity: 0 }}
+              animate={go ? { pathLength: 1, opacity: 1 } : { pathLength: 0, opacity: 0 }}
+              transition={{ pathLength: { duration: 0.5, ease: MARKER, delay: t(circleAt) }, opacity: { duration: 0.01, delay: t(circleAt) } }}
+            />
+          </g>
+          <motion.path
+            className="fb-web-mark"
+            d={gapPath}
+            initial={false}
+            animate={shown && behind ? { pathLength: 1, opacity: 1 } : { pathLength: 0, opacity: 0 }}
+            transition={
+              reduced
+                ? { duration: 0 }
+                : shown && behind
+                  ? { pathLength: { duration: 0.45, ease: MARKER, delay: 0.55 }, opacity: { duration: 0.01, delay: 0.55 } }
+                  : { duration: 0.15 }
+            }
           />
-        ))}
 
-        {/* each criterion: its label and a wedge you can point at */}
-        {CRITERIA.map((cr, i) => {
-          const [lx, ly] = point(i, 5.9);
-          const anchor = lx > 8 ? "start" : lx < -8 ? "end" : "middle";
-          const a0 = ((i * 72 - 126) * Math.PI) / 180;
-          const a1 = ((i * 72 - 54) * Math.PI) / 180;
-          const R = 6.6 * UNIT;
-          return (
-            <g
-              key={cr.label}
-              className="fb-web-hit"
-              role="button"
-              tabIndex={0}
-              aria-label={`${cr.label}: ${cr.you} out of 5. ${cr.note}`}
-              aria-pressed={active === i}
-              onPointerEnter={(e) => e.pointerType === "mouse" && setActive(i)}
-              onFocus={() => setActive(i)}
-              onClick={() => setActive(i)}
-            >
-              <path d={`M0 0 L${(Math.cos(a0) * R).toFixed(1)} ${(Math.sin(a0) * R).toFixed(1)} A${R} ${R} 0 0 1 ${(Math.cos(a1) * R).toFixed(1)} ${(Math.sin(a1) * R).toFixed(1)}Z`} fill="transparent" />
-              <text className="fb-web-label" data-on={active === i || undefined} data-weak={i === WEAK || undefined} x={lx} y={ly} dy="0.35em" textAnchor={anchor}>
-                {cr.label}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+          {CRITERIA.map((cr, i) => (
+            <Vertex key={cr.label} i={i} grow={grow} level={l[i]} go={go} reduced={reduced} delay={delay + 0.9 + i * 0.05} on={active === i} shown={shown} />
+          ))}
+
+          {/* each criterion: its label and a wedge you can point at */}
+          {CRITERIA.map((cr, i) => {
+            const [lx, ly] = point(i, 5.55);
+            const anchor = lx > 8 ? "start" : lx < -8 ? "end" : "middle";
+            const a0 = ((i * 72 - 126) * Math.PI) / 180;
+            const a1 = ((i * 72 - 54) * Math.PI) / 180;
+            const R = 6.6 * UNIT;
+            return (
+              <g
+                key={cr.label}
+                className="fb-web-hit"
+                role="button"
+                tabIndex={0}
+                aria-label={`${cr.label}: you ${cr.you}, ${PEERS[peer].name} ${PEERS[peer].scores[i]}. ${cr.note}`}
+                aria-pressed={active === i}
+                onPointerEnter={(e) => e.pointerType === "mouse" && setActive(i)}
+                onFocus={() => setActive(i)}
+                onClick={() => setActive(i)}
+              >
+                <path d={`M0 0 L${(Math.cos(a0) * R).toFixed(1)} ${(Math.sin(a0) * R).toFixed(1)} A${R} ${R} 0 0 1 ${(Math.cos(a1) * R).toFixed(1)} ${(Math.sin(a1) * R).toFixed(1)}Z`} fill="transparent" />
+                <text className="fb-web-label" data-on={active === i || undefined} data-weak={i === WEAK || undefined} x={lx} y={ly} dy="0.35em" textAnchor={anchor}>
+                  {cr.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+
+        {/* what the chart is compared against: the control sits under what it drives */}
+        <div className="fb-cmp">
+          <span className="fb-cmp-label" id="fb-cmp-label">
+            Compare with
+          </span>
+          <div className="fb-sk-seg fb-cmp-seg" role="radiogroup" aria-labelledby="fb-cmp-label">
+            {PEERS.map((p, i) => (
+              <button
+                key={p.name}
+                type="button"
+                role="radio"
+                aria-checked={peer === i}
+                className="fb-sk-opt fb-cmp-opt"
+                data-on={peer === i || undefined}
+                onClick={() => pick(i)}
+              >
+                {peer === i && (
+                  <motion.span
+                    layoutId="fb-cmp-thumb"
+                    className="fb-sk-thumb"
+                    style={{ borderRadius: 999 }}
+                    transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.5, bounce: 0.34 }}
+                  />
+                )}
+                <span>{p.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
-/** One score on the web: your dot and the senior's, riding their shapes, and your value chip */
+/** One score on the web: your dot, and the level's riding its shape */
 function Vertex({
   i,
   grow,
-  reach,
+  level,
   go,
   reduced,
   delay,
   on,
-  senior,
-  first,
+  shown,
 }: {
   i: number;
   grow: MotionValue<number>;
-  reach: MotionValue<number>;
+  level: MotionValue<number>;
   go: boolean;
   reduced: boolean;
   delay: number;
   on: boolean;
-  senior: boolean;
-  first: boolean;
+  shown: boolean;
 }) {
-  const c = CRITERIA[i];
-  const x = useTransform(grow, (g) => AXIS[i][0] * Math.max(0.05, c.you * g) * UNIT);
-  const y = useTransform(grow, (g) => AXIS[i][1] * Math.max(0.05, c.you * g) * UNIT);
-  const sx = useTransform([grow, reach], ([g, r]: number[]) => AXIS[i][0] * Math.max(0.05, lerp(c.you, c.senior, r) * g) * UNIT);
-  const sy = useTransform([grow, reach], ([g, r]: number[]) => AXIS[i][1] * Math.max(0.05, lerp(c.you, c.senior, r) * g) * UNIT);
+  const you = YOU[i];
+  const x = useTransform(grow, (g) => AXIS[i][0] * floor(you * g) * UNIT);
+  const y = useTransform(grow, (g) => AXIS[i][1] * floor(you * g) * UNIT);
+  const px = useTransform([grow, level], ([g, v]: number[]) => AXIS[i][0] * floor(v * g) * UNIT);
+  const py = useTransform([grow, level], ([g, v]: number[]) => AXIS[i][1] * floor(v * g) * UNIT);
   const weak = i === WEAK;
-  // The value chip sits on the axis toward the centre, clear of the dot,
-  // the senior's dot and the label outside; past the marker for the weak one.
-  const chip = (text: string) => {
-    const w = text.length * 6.1 + 12;
-    // far enough along the axis that the chip's near edge clears the dot
-    const gap = weak ? 25 : 7 + Math.abs(AXIS[i][0]) * (w / 2) + Math.abs(AXIS[i][1]) * 8.5;
-    const cx = -AXIS[i][0] * gap;
-    const cy = -AXIS[i][1] * gap;
-    return (
-      <g className="fb-web-chip" transform={`translate(${cx.toFixed(1)} ${cy.toFixed(1)})`}>
-        <rect x={-w / 2} y={-8.5} width={w} height={17} rx={5.5} />
-        <text x={0} y={0} dy="0.35em" textAnchor="middle">
-          {text}
-        </text>
-      </g>
-    );
-  };
 
   return (
     <>
-      {/* the senior's point, riding the blue shape */}
-      <motion.g style={{ x: sx, y: sy }}>
+      <motion.g style={{ x: px, y: py }}>
         <motion.circle
-          className="fb-web-dot fb-web-dot--senior"
+          className="fb-web-dot fb-web-dot--peer"
           r={2.8}
           initial={false}
-          animate={senior ? { scale: on ? 1.45 : 1, opacity: 1 } : { scale: 0, opacity: 0 }}
-          transition={reduced ? { duration: 0 } : senior ? { type: "spring", duration: 0.45, bounce: 0.5, delay: on ? 0 : 0.35 + i * 0.04 } : { duration: 0.15 }}
+          animate={shown ? { scale: on ? 1.45 : 1, opacity: 1 } : { scale: 0, opacity: 0 }}
+          transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.45, bounce: 0.5, delay: on ? 0 : 0.3 + i * 0.04 }}
         />
       </motion.g>
-
-      {/* yours */}
       <motion.g style={{ x, y }}>
         {weak && !reduced && go && <circle className="fb-web-halo" r={7} />}
         <motion.circle
@@ -916,40 +972,34 @@ function Vertex({
           r={3.2}
           initial={reduced ? false : { scale: 0 }}
           animate={go ? { scale: on ? 1.35 : 1 } : { scale: 0 }}
-          transition={{ type: "spring", duration: 0.45, bounce: 0.5, delay: reduced || !first ? 0 : delay }}
+          transition={{ type: "spring", duration: 0.45, bounce: 0.5, delay: reduced || shown ? 0 : delay }}
         />
-        <AnimatePresence>
-          {on && go && !(weak && !senior) && (
-            <motion.g
-              key="chip"
-              initial={reduced ? false : { opacity: 0, scale: 0.4 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.7, transition: { duration: 0.12 } }}
-              transition={{ type: "spring", duration: 0.4, bounce: 0.45 }}
-            >
-              {chip(c.you.toFixed(1))}
-            </motion.g>
-          )}
-        </AnimatePresence>
       </motion.g>
     </>
   );
 }
 
-/** A score counting up to its value, one decimal */
-function Tally({ to, go, reduced, delay }: { to: number; go: boolean; reduced: boolean; delay: number }) {
-  const v = useMotionValue(reduced ? to : 0);
+/** A score that counts to its value on arrival, then rolls when it changes */
+function Num({ to, from, go, reduced, delay }: { to: number; from: number; go: boolean; reduced: boolean; delay: number }) {
+  const v = useMotionValue(reduced ? to : from);
   const text = useTransform(v, (n) => n.toFixed(1));
+  const arrived = useRef(false);
   useEffect(() => {
     if (!go) return;
     if (reduced) {
       v.set(to);
       return;
     }
-    const a = animate(v, to, { duration: 0.8, ease: EASE, delay });
+    const a = animate(
+      v,
+      to,
+      arrived.current
+        ? { duration: 0.4, ease: EASE }
+        : { duration: 0.8, ease: EASE, delay, onComplete: () => (arrived.current = true) },
+    );
     return () => a.stop();
   }, [go, reduced, delay, to, v]);
-  return <motion.span>{text}</motion.span>;
+  return <motion.span className="fb-num">{text}</motion.span>;
 }
 
 /* ---------------- Clock (the one tinted tile) ---------------- */
