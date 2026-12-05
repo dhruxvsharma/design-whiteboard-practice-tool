@@ -1312,7 +1312,8 @@ body {
    answers with light instead of colour:
     - hover: one faint sheen crosses the lacquer, left to right, and the
       pooled light slides along the base to sit under the pointer (--mx);
-      the top lip brightens and a little marker-red warmth gathers under it;
+      the top lip brightens and the key settles toward the desk: its
+      shadow draws in tighter and darker, ready for the finger;
     - press: the key sinks, its light dims, and a soft ring of light spreads
       from the point of contact (.ht-ring). */
 @property --mx {
@@ -1329,8 +1330,7 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.17),
     inset 0 -1px 0 rgba(0, 0, 0, 0.5),
     0 1px 2px rgba(0, 0, 0, 0.22),
-    0 6px 14px -6px rgba(0, 0, 0, 0.45),
-    0 8px 18px -8px rgba(229, 72, 77, 0);
+    0 6px 14px -6px rgba(0, 0, 0, 0.45);
   transition:
     transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -1369,13 +1369,12 @@ body {
   }
   .ht-btn-ink:hover::after { opacity: 1; }
   .ht-btn-ink:hover {
-    box-shadow:
+    box-shadow: /* settled: no lift, the shadow draws in */
       0 0 0 1px #0b0b0b,
-      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
       inset 0 -1px 0 rgba(0, 0, 0, 0.5),
-      0 1px 2px rgba(0, 0, 0, 0.22),
-      0 6px 14px -6px rgba(0, 0, 0, 0.45),
-      0 10px 22px -8px rgba(229, 72, 77, 0.42);
+      0 1px 1px rgba(0, 0, 0, 0.3),
+      0 3px 8px -4px rgba(0, 0, 0, 0.5);
   }
   .ht-btn-ink:hover .ht-btn-label { color: #fff; }
 }
@@ -1432,7 +1431,7 @@ body {
     inset 0 1px 3px rgba(0, 0, 0, 0.6),
     inset 0 -1px 0 rgba(255, 255, 255, 0.05),
     0 1px 1px rgba(0, 0, 0, 0.2),
-    0 4px 10px -6px rgba(229, 72, 77, 0.22);
+    0 4px 10px -6px rgba(0, 0, 0, 0.3);
 }
 .ht-btn-ink:active::after { opacity: 0.4; }
 .ht-btn-ink:active .ht-btn-label { opacity: 0.88; }
