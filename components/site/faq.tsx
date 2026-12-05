@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Plus } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import { Label } from "@/components/site/sheet";
 
 /**
  * FAQ: five questions in the visitor's own words, answered from what the app
@@ -75,6 +76,7 @@ export function Faq() {
     <section id="faq" className="fq scroll-mt-24">
       <div className="fq-inner">
         <header className="fq-head">
+          <Label n="05">Questions</Label>
           <h2 className="fb-title">Before you start.</h2>
           <p className="fb-lead">Straight answers to what people ask first.</p>
         </header>

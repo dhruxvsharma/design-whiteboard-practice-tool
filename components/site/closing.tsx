@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 import { challenges, type Level } from "@/lib/challenges";
 import { InkLink, MarkerLink } from "@/components/site/cta";
 import { Mark } from "@/components/site/nav";
+import { Band } from "@/components/site/sheet";
 
 /**
  * Closing call to action and footer.
@@ -157,6 +158,7 @@ export function Closing() {
         </div>
       </section>
 
+      <Band />
       <footer className="ft">
         <div className="ft-inner">
           <div className="ft-brand">

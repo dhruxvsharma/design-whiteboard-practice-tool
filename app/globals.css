@@ -2302,13 +2302,159 @@ body {
   .lift:hover { transform: none; }
 }
 
+/* The ruled sheet (components/site/sheet.tsx, app/page.tsx) -----------------
+   Below the hero the page reads like a sheet of drafting paper: present, but
+   never a cage.
+    - margins: a faint dot grid in the gutters either side of the column,
+      fading out toward the edge of the screen, so the margins have a
+      texture rather than a fence;
+    - rails: dotted construction lines down the column's edges, lighter
+      than any hairline in the content;
+    - rules: between sections, one hairline that fades out at both ends,
+      a crop mark where it crosses each rail, and ruler ticks that gather
+      at the rails and thin out toward the middle.
+   Everything sits behind the content (z-index -1 inside an isolated sheet). */
+.sx {
+  --sx-rail: max(12px, calc(50% - 560px));
+  --sx-ink: 17, 17, 17;
+  --sx-top: 64px;
+  --sx-foot: 104px;
+  isolation: isolate;
+}
+/* rails: 1px dots every 5px, so they read as pencil construction lines */
+.sx::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(180deg, rgba(var(--sx-ink), 0.16) 0 1px, transparent 1px 5px) left calc(var(--sx-rail) + 0.5px) top 0 / 1px 100% no-repeat,
+    repeating-linear-gradient(180deg, rgba(var(--sx-ink), 0.16) 0 1px, transparent 1px 5px) right calc(var(--sx-rail) + 0.5px) top 0 / 1px 100% no-repeat;
+  /* (+0.5px: a percentage offset is taken of width minus the 1px line, so
+     without it the rail sits half a pixel off and renders soft) */
+}
+/* margins: a 16px dot grid anchored on the rails, shown only in the
+   gutters, strongest beside the column and gone by the screen's edge */
+.sx::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle at 0.5px 0.5px, rgba(var(--sx-ink), 0.13) 0.75px, transparent 1.1px);
+  background-size: 16px 16px;
+  /* a percentage here is taken of (width - tile), so 50% lands 8px short
+     of the column's centre line: add it back to put a dot column on the rail */
+  background-position: calc(var(--sx-rail) + 8px) 0;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0,
+    #000 calc(var(--sx-rail) - 72px),
+    #000 calc(var(--sx-rail) - 10px),
+    transparent var(--sx-rail),
+    transparent calc(100% - var(--sx-rail)),
+    #000 calc(100% - var(--sx-rail) + 10px),
+    #000 calc(100% - var(--sx-rail) + 72px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0,
+    #000 calc(var(--sx-rail) - 72px),
+    #000 calc(var(--sx-rail) - 10px),
+    transparent var(--sx-rail),
+    transparent calc(100% - var(--sx-rail)),
+    #000 calc(100% - var(--sx-rail) + 10px),
+    #000 calc(100% - var(--sx-rail) + 72px),
+    transparent 100%
+  );
+}
+
+/* a rule between sections, fading out at both ends of the page */
+.sx-band {
+  position: relative;
+  height: 1px;
+  margin: 0;
+}
+.sx-band::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(var(--sx-ink), 0.09);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 calc(var(--sx-rail) - 24px), #000 calc(100% - var(--sx-rail) + 24px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 calc(var(--sx-rail) - 24px), #000 calc(100% - var(--sx-rail) + 24px), transparent);
+}
+/* ruler ticks hanging under the rule: every 8px, longer every 40px,
+   gathered at both rails and thinning out toward the middle */
+.sx-ticks {
+  position: absolute;
+  left: var(--sx-rail);
+  right: var(--sx-rail);
+  top: 1px;
+  height: 6px;
+  /* each half counts out from its own rail (the right half runs 270deg),
+     so both ends land on a long tick whatever the column's width */
+  background:
+    repeating-linear-gradient(90deg, rgba(var(--sx-ink), 0.2) 0 1px, transparent 1px 40px) left top / 50% 6px no-repeat,
+    repeating-linear-gradient(90deg, rgba(var(--sx-ink), 0.13) 0 1px, transparent 1px 8px) left top / 50% 3px no-repeat,
+    repeating-linear-gradient(270deg, rgba(var(--sx-ink), 0.2) 0 1px, transparent 1px 40px) right top / 50% 6px no-repeat,
+    repeating-linear-gradient(270deg, rgba(var(--sx-ink), 0.13) 0 1px, transparent 1px 8px) right top / 50% 3px no-repeat;
+  -webkit-mask-image: linear-gradient(90deg, #000, transparent 160px, transparent calc(100% - 160px), #000);
+  mask-image: linear-gradient(90deg, #000, transparent 160px, transparent calc(100% - 160px), #000);
+}
+/* crop marks where the rule crosses the rails: an 11px cross centred on
+   each crossing, a shade darker than the lines it marks. Drawn on the band
+   itself, not the ticks, so the ticks' fade can't clip them. */
+.sx-band::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: calc(var(--sx-rail) - 5px);
+  right: calc(var(--sx-rail) - 5px);
+  height: 11px;
+  --sx-mark: rgba(var(--sx-ink), 0.34);
+  background:
+    linear-gradient(var(--sx-mark), var(--sx-mark)) 5px 0 / 1px 11px no-repeat,
+    linear-gradient(var(--sx-mark), var(--sx-mark)) 0 5px / 11px 1px no-repeat,
+    linear-gradient(var(--sx-mark), var(--sx-mark)) calc(100% - 5px) 0 / 1px 11px no-repeat,
+    linear-gradient(var(--sx-mark), var(--sx-mark)) 100% 5px / 11px 1px no-repeat;
+}
+
+.sx-label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 6px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: #8a8984;
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+}
+.sx-num { color: #111; }
+.sx-num::after { content: ""; display: inline-block; width: 14px; height: 1px; margin-left: 10px; vertical-align: 0.3em; background: #c9c7c0; }
+
+/* The rails need a gutter of their own beside the column; without one the
+   texture and rails go, and the rule's marks sit on the content's edge. */
+@media (max-width: 1139px) {
+  .sx { --sx-rail: 20px; }
+  .sx::before, .sx::after { display: none; }
+}
+@media (max-width: 759px) {
+  .sx { --sx-top: 48px; --sx-foot: 80px; }
+  .sx-ticks { -webkit-mask-image: linear-gradient(90deg, #000, transparent 72px, transparent calc(100% - 72px), #000); mask-image: linear-gradient(90deg, #000, transparent 72px, transparent calc(100% - 72px), #000); }
+}
+
 /* Feature bento (components/site/feature-bento.tsx) -------------------------
    The section frame and header, shared with the practice bento below. The
    feature grid's own tiles are under "The feature grid". */
 .fb {
   container-type: inline-size;
-  padding: 40px 20px 112px;
-  background: #fafaf9;
+  padding: var(--sx-top) 20px var(--sx-foot);
 }
 .fb-inner { max-width: 1080px; margin: 0 auto; }
 .fb-head {
@@ -3162,8 +3308,7 @@ body {
    everything inside it is sized in artboard px. */
 .hw {
   container-type: inline-size;
-  padding: 72px 20px 120px;
-  background: #fafaf9;
+  padding: var(--sx-top) 20px var(--sx-foot);
 }
 .hw-inner { max-width: 1080px; margin: 0 auto; }
 .hw-head { display: grid; gap: 18px; margin-bottom: 32px; }
@@ -3626,7 +3771,7 @@ body {
      narrow   one column
      ≥640     two columns: today / lesson streak / profile
      ≥960     today today streak / lesson profile profile */
-.pb { padding-top: 16px; }
+.pb { }
 .pb-grid {
   --pad: 22px;
   --float:
@@ -4195,7 +4340,7 @@ body {
 /* Brief library (components/site/brief-library.tsx) -------------------------
    A row of brief cards that starts on the page's column and runs off the
    right edge of the viewport. */
-.bl { container-type: inline-size; padding: 24px 0 112px; background: #fafaf9; }
+.bl { container-type: inline-size; padding: var(--sx-top) 0 var(--sx-foot); }
 .bl-inner { max-width: 1080px; margin: 0 auto; padding: 0 20px; box-sizing: content-box; }
 .bl-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px 32px; margin-bottom: 28px; }
 .bl-head-text { display: grid; gap: 12px; max-width: 560px; }
@@ -4349,7 +4494,7 @@ body {
 .bl-row[data-dealing] { scroll-snap-type: none; }
 
 /* FAQ (components/site/faq.tsx) -------------------------------------------- */
-.fq { container-type: inline-size; padding: 24px 20px 112px; background: #fafaf9; }
+.fq { container-type: inline-size; padding: var(--sx-top) 20px var(--sx-foot); }
 .fq-inner { display: grid; gap: 28px; max-width: 1080px; margin: 0 auto; }
 @container (min-width: 900px) {
   .fq-inner { grid-template-columns: 340px minmax(0, 1fr); gap: 64px; align-items: start; }
@@ -4413,7 +4558,7 @@ body {
    Copy left; a hand of brief cards right, cut off by the slab's foot.
      ≥900    copy and hand side by side
      narrow  copy over the hand */
-.cl { container-type: inline-size; padding: 0 20px 96px; background: #fafaf9; }
+.cl { container-type: inline-size; padding: var(--sx-top) 20px var(--sx-foot); }
 .cl-card {
   position: relative;
   isolation: isolate;
@@ -4552,8 +4697,8 @@ body {
 }
 
 /* Footer */
-.ft { padding: 0 20px 28px; background: #fafaf9; }
-.ft-inner { display: grid; gap: 36px; max-width: 1080px; margin: 0 auto; padding: 44px 0 40px; border-top: 1px solid #e7e6e2; }
+.ft { padding: 0 20px 28px; }
+.ft-inner { display: grid; gap: 36px; max-width: 1080px; margin: 0 auto; padding: 48px 0 40px; }
 @media (min-width: 760px) { .ft-inner:not(.ft-base) { grid-template-columns: 1fr auto; } }
 .ft-logo { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; letter-spacing: -0.02em; color: #111; text-decoration: none; }
 .ft-tag { margin: 10px 0 0; font-size: 13.5px; color: #8a8984; }

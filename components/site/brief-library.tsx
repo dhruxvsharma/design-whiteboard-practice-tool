@@ -6,6 +6,7 @@ import { motion, useInView, useReducedMotion } from "motion/react";
 import { ArrowLeft, ArrowRight, Clock3, Shuffle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { challenges, type Level } from "@/lib/challenges";
+import { Label } from "@/components/site/sheet";
 
 /**
  * Brief library: the real prompts (lib/challenges.ts) as a row of cards that
@@ -88,6 +89,7 @@ export function BriefLibrary() {
     <section id="briefs" className="bl scroll-mt-24">
       <div className="bl-inner">
         <header className="bl-head">
+          <Label n="04">The briefs</Label>
           <div className="bl-head-text">
             <h2 className="fb-title">Real briefs, not riddles.</h2>
             <p className="fb-lead">Each one is written like an interview round, and leaves things out until you ask.</p>

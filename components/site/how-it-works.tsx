@@ -14,6 +14,7 @@ import {
 import { ArrowRight, Bell, Pause, Play, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { Label } from "@/components/site/sheet";
 
 /**
  * How it works: one round on the clock.
@@ -194,6 +195,7 @@ export function HowItWorks() {
     <section id="how-it-works" className="hw scroll-mt-24">
       <div className="hw-inner">
         <header className="hw-head">
+          <Label n="02">Thirty minutes</Label>
           <div className="hw-head-copy">
             <h2 className="hw-title">One round, start to finish.</h2>
             <p className="hw-lead">Thirty minutes on the clock. Here’s where they go.</p>

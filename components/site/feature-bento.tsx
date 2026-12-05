@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AnimatePresence, animate, motion, useInView, useMotionValue, useReducedMotion, useTransform, type MotionValue } from "motion/react";
 import { ArrowRight, Camera, Check, Mic, MousePointer2, PenLine, Pencil, RotateCcw, Square, Type } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Label } from "@/components/site/sheet";
 
 /**
  * The feature bento, right under the hero: the product as five objects,
@@ -42,6 +43,7 @@ export function FeatureBento() {
     <section id="features" className="fb scroll-mt-24">
       <div className="fb-inner">
         <header className="fb-head">
+          <Label n="01">The round</Label>
           <h2 className="fb-title">The whole round, not just the drawing.</h2>
           <p className="fb-lead">Ask, sketch and explain under real pressure. Then see how your thinking held up.</p>
         </header>

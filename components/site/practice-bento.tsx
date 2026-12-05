@@ -16,6 +16,7 @@ import {
 } from "motion/react";
 import { ArrowRight, RotateCcw, Snowflake } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Label } from "@/components/site/sheet";
 
 /**
  * Practice between interviews: the second bento. The same frame as the
@@ -65,6 +66,7 @@ export function PracticeBento() {
     <section id="practice" className="fb pb scroll-mt-24">
       <div className="fb-inner">
         <header className="fb-head">
+          <Label n="03">Between interviews</Label>
           <h2 className="fb-title">Stay sharp between interviews.</h2>
           <p className="fb-lead">A few minutes a day, and a clear picture of how you decide.</p>
         </header>
