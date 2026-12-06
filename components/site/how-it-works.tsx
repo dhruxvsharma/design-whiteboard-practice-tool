@@ -55,7 +55,7 @@ const BLUE = "#2459d1";
 /* a yellow highlighter, for what the call is for (blue is kept for the problem) */
 const CALL_HIGHLIGHT = "rgba(255, 200, 0, 0.45)";
 const BELL = 30;
-const END = 35;
+const END = 36;
 
 const CHAPTERS = [
   { n: "01", name: "Brief", title: "Read the brief.", text: "It leaves things out on purpose. Notice what it doesn’t say.", from: 0, to: 3 },
@@ -69,7 +69,7 @@ const CHAPTERS = [
     title: "See it marked up.",
     text: "Your reasoning gets the red pen. Then see how designers from Junior to Lead framed the same brief.",
     from: 30,
-    to: 35,
+    to: 36,
   },
 ] as const;
 const AFTER = CHAPTERS.length - 1;
@@ -128,12 +128,22 @@ const AT = {
   head: [32.78, 32.95],
   note: [33.0, 33.6],
   tick: [33.65, 33.9],
-  senior: 34.1,
+  // how a senior framed the same brief, written up in green beside the call
+  senior: 33.95,
+  seniorBox: [33.95, 34.4],
+  seniorLabel: [34.3, 34.6],
+  seniorStar: [34.6, 34.78],
+  seniorLine: [34.78, 35.2],
+  seniorItems: [
+    [35.22, 35.48],
+    [35.48, 35.72],
+    [35.72, 35.96],
+  ],
 } as const;
 
 /** The moments where something appears or the chapter changes. The board only
     re-renders when `t` crosses one; strokes and the camera read `t` directly. */
-const EVENTS = [AT.brief, AT.qa1, AT.qa2, AT.qa3, AT.assume, AT.senior, ...CHAPTERS.map((c) => c.from)].sort((a, b) => a - b);
+const EVENTS = [AT.brief, AT.qa1, AT.qa2, AT.qa3, AT.assume, AT.senior, AT.seniorItems[2][1], ...CHAPTERS.map((c) => c.from)].sort((a, b) => a - b);
 const quantize = (v: number) => {
   let q = -1;
   for (const e of EVENTS) if (v >= e) q = e;
@@ -147,6 +157,11 @@ const chapterOf = (v: number) => {
   return c;
 };
 const clamp = (v: number) => Math.min(END, Math.max(0, v));
+/** smoothstep on 0..1 */
+const smooth = (p: number) => {
+  const x = Math.min(1, Math.max(0, p));
+  return x * x * (3 - 2 * x);
+};
 
 /** Time left on the clock, mm:ss */
 function left(v: number) {
@@ -164,11 +179,12 @@ export function HowItWorks() {
   const [minute, setMinute] = useState(0);
   const [atEnd, setAtEnd] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [held, setHeld] = useState(false);
   const [focus, setFocus] = useState<number | null>(null);
   const started = useRef(false);
   const dragging = useRef(false);
   const bellWait = useRef(0);
+  // the tempo the clock is actually running at, eased toward each chapter's
+  const tempo = useRef<number | null>(null);
 
   useMotionValueEvent(t, "change", (v) => {
     const nq = quantize(v);
@@ -196,7 +212,10 @@ export function HowItWorks() {
   }, [inView, reduced]);
 
   useAnimationFrame((_, delta) => {
-    if (!playing || held || dragging.current || !inView) return;
+    if (!playing || dragging.current || !inView) {
+      tempo.current = null;
+      return;
+    }
     const v = t.get();
     if (v >= END) {
       setPlaying(false);
@@ -207,7 +226,18 @@ export function HowItWorks() {
       bellWait.current -= dt;
       return;
     }
-    let next = v + (SPEED[chapterOf(v)] * dt) / 1000;
+    // A chapter's tempo is a target, not a switch: the clock leans into a
+    // faster stretch and settles out of it over about a third of a second, so
+    // the pen, the cards and the camera never lurch at a chapter line. It
+    // also slows into the bell, the way a last line gets written carefully.
+    let target = SPEED[chapterOf(v)];
+    const toBell = BELL - v;
+    if (toBell > 0 && toBell < 0.7) target *= 0.42 + 0.58 * smooth(toBell / 0.7);
+    // from rest (a start, a resume, a scrub let go) it picks up, not jumps
+    const was = tempo.current ?? target * 0.2;
+    const speed = was + (target - was) * (1 - Math.exp(-dt / 320));
+    tempo.current = speed;
+    let next = v + (speed * dt) / 1000;
     if (v < BELL && next >= BELL) {
       next = BELL;
       bellWait.current = BELL_HOLD;
@@ -217,6 +247,7 @@ export function HowItWorks() {
 
   const seek = (v: number) => {
     bellWait.current = 0;
+    tempo.current = null;
     t.set(clamp(v));
   };
   const toggle = () => {
@@ -249,8 +280,6 @@ export function HowItWorks() {
         <div
           ref={stage}
           className="hw-stage"
-          onPointerEnter={(e) => e.pointerType === "mouse" && setHeld(true)}
-          onPointerLeave={() => setHeld(false)}
         >
           <Board t={t} q={q} reduced={reduced} focus={focus} />
 
@@ -321,6 +350,35 @@ export function HowItWorks() {
 
 const pct = (v: number) => `${(v / END) * 100}%`;
 
+/** What's happening on the board at each point of the round, for the rail's
+    label: where a scrub would land you, in a few plain words */
+const BEATS: [number, string][] = [
+  [0, "reading the brief"],
+  [1.6, "underlining what it leaves out"],
+  [3, "asking who pays"],
+  [5, "asking who has the app"],
+  [6.6, "asking how fast is fast"],
+  [8, "setting out the key"],
+  [9.6, "walking the journey as it is"],
+  [12.1, "marking where it hurts"],
+  [13, "sketching the first screen"],
+  [18.6, "sketching the second screen"],
+  [23, "naming the screens"],
+  [24, "writing down the assumption"],
+  [25.2, "naming what it's for"],
+  [27.45, "naming what it gives up"],
+  [29.2, "boxing the call"],
+  [30, "the bell"],
+  [30.8, "the red pen on the call"],
+  [33, "a question left open"],
+  [33.95, "how a senior framed it"],
+];
+const beatAt = (v: number) => {
+  let b = BEATS[0][1];
+  for (const [at, text] of BEATS) if (v >= at) b = text;
+  return b;
+};
+
 function Scrubber({
   t,
   minute,
@@ -342,6 +400,11 @@ function Scrubber({
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [grabbed, setGrabbed] = useState(false);
+  // where a pointer is over the rail, or holds it: the label rides there
+  // (it keeps its last place as it fades, so it never empties before it's gone)
+  const [peek, setPeekState] = useState({ at: 0, on: false });
+  const setPeek = (v: number | null) =>
+    setPeekState((p) => (v === null ? { ...p, on: false } : { at: Math.min(END, Math.max(0, v)), on: true }));
   const head = useTransform(t, (v) => pct(v));
 
   const fromX = (x: number) => {
@@ -358,13 +421,16 @@ function Scrubber({
     setGrabbed(true);
     onGrab();
     seek(fromX(e.clientX));
+    setPeek(fromX(e.clientX));
   };
   const move = (e: PointerEvent<HTMLDivElement>) => {
     if (grabbed) seek(fromX(e.clientX));
+    if (grabbed || e.pointerType === "mouse") setPeek(fromX(e.clientX));
   };
-  const up = () => {
+  const up = (e: PointerEvent<HTMLDivElement>) => {
     setGrabbed(false);
     onRelease();
+    if (e.pointerType !== "mouse") setPeek(null);
   };
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 5 : 1;
@@ -431,17 +497,30 @@ function Scrubber({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
+        onPointerLeave={() => !grabbed && setPeek(null)}
         onKeyDown={key}
       >
         <span className="hw-ruler" aria-hidden />
         {CHAPTERS.map((ch, i) => (
           <Segment key={ch.name} t={t} from={ch.from} to={ch.to} after={i === AFTER} dim={focus !== null && focus !== i} />
         ))}
+        <Peek at={peek.at} on={peek.on} />
         <motion.span className="hw-head-at" style={{ left: head }} aria-hidden>
           <span className="hw-knob" />
         </motion.span>
       </div>
     </div>
+  );
+}
+
+/** The rail's label: the minute, and what the board is doing then */
+function Peek({ at, on }: { at: number; on: boolean }) {
+  const p = at / END;
+  const when = at >= BELL ? "after the bell" : `${Math.floor(at)} min`;
+  return (
+    <span className="hw-peek" data-on={on || undefined} style={{ left: `${p * 100}%`, transform: `translateX(${-p * 100}%)` }} aria-hidden>
+      <b>{when}</b> {beatAt(at)}
+    </span>
   );
 }
 
@@ -496,8 +575,8 @@ type Layout = "wide" | "compact";
  * the whole board behind it. Wide pans left to right; compact pans down.
  */
 const ART = {
-  wide: { w: 920, h: 480, W: 1400, H: 480 },
-  compact: { w: 340, h: 600, H: 1880, W: 340 },
+  wide: { w: 920, h: 480, W: 1420, H: 480 },
+  compact: { w: 340, h: 600, H: 2014, W: 340 },
 } as const;
 type Pos = { x: number; y: number; w?: number; h?: number; r?: number };
 type Place = Record<Layout, Pos>;
@@ -508,15 +587,15 @@ const P = {
   qa1: { wide: { x: 20, y: 284, w: 142, r: -2 }, compact: { x: 12, y: 272, w: 152, r: -2.5 } },
   qa2: { wide: { x: 174, y: 278, w: 142, r: 1.5 }, compact: { x: 176, y: 280, w: 152, r: 2 } },
   qa3: { wide: { x: 328, y: 286, w: 142, r: -1 }, compact: { x: 84, y: 392, w: 176, r: -1 } },
-  map: { wide: { x: 506, y: 52 }, compact: { x: 18, y: 572 } },
-  sketch: { wide: { x: 864, y: 62 }, compact: { x: 22, y: 994 } },
-  assume: { wide: { x: 1180, y: 58, w: 196, r: -1.5 }, compact: { x: 26, y: 1362, w: 176, r: -1.5 } },
-  ring: { wide: { x: 1164, y: 34, w: 232, h: 146 }, compact: { x: 8, y: 1340, w: 214, h: 152 } },
-  call: { wide: { x: 1182, y: 200, w: 184 }, compact: { x: 30, y: 1556, w: 226 } },
-  link: { wide: { x: 0, y: 0, w: 1400, h: 480 }, compact: { x: 0, y: 0, w: 340, h: 1880 } },
-  note: { wide: { x: 560, y: 428 }, compact: { x: 30, y: 1506 } },
-  tick: { wide: { x: 1332, y: 226 }, compact: { x: 178, y: 1582 } },
-  senior: { wide: { x: 1170, y: 360, w: 218 }, compact: { x: 16, y: 1706, w: 308 } },
+  map: { wide: { x: 514, y: 52 }, compact: { x: 18, y: 590 } },
+  sketch: { wide: { x: 874, y: 62 }, compact: { x: 22, y: 1104 } },
+  assume: { wide: { x: 1206, y: 58, w: 186, r: -1.5 }, compact: { x: 26, y: 1496, w: 176, r: -1.5 } },
+  ring: { wide: { x: 1191, y: 34, w: 214, h: 146 }, compact: { x: 8, y: 1474, w: 214, h: 152 } },
+  call: { wide: { x: 1204, y: 200, w: 186 }, compact: { x: 30, y: 1690, w: 226 } },
+  link: { wide: { x: 0, y: 0, w: 1420, h: 480 }, compact: { x: 0, y: 0, w: 340, h: 2014 } },
+  note: { wide: { x: 560, y: 428 }, compact: { x: 30, y: 1640 } },
+  tick: { wide: { x: 1356, y: 226 }, compact: { x: 178, y: 1716 } },
+  senior: { wide: { x: 1204, y: 344, w: 186 }, compact: { x: 16, y: 1830, w: 308 } },
 } satisfies Record<string, Place>;
 
 /* The board in sections, one per phase. Each opens with a faint dotted rule
@@ -524,32 +603,32 @@ const P = {
 type Rule = { x: number; y: number; len: number; dir: "h" | "v" };
 const RULES: Record<Layout, Record<"ask" | "map" | "sketch" | "call", Rule>> = {
   wide: {
-    ask: { x: 16, y: 236, len: 456, dir: "h" },
-    map: { x: 490, y: 16, len: 448, dir: "v" },
-    sketch: { x: 848, y: 16, len: 448, dir: "v" },
-    call: { x: 1158, y: 16, len: 448, dir: "v" },
+    ask: { x: 20, y: 236, len: 452, dir: "h" },
+    map: { x: 492, y: 20, len: 440, dir: "v" },
+    sketch: { x: 852, y: 20, len: 440, dir: "v" },
+    call: { x: 1180, y: 20, len: 440, dir: "v" },
   },
   compact: {
     ask: { x: 16, y: 226, len: 308, dir: "h" },
-    map: { x: 16, y: 522, len: 308, dir: "h" },
-    sketch: { x: 16, y: 944, len: 308, dir: "h" },
-    call: { x: 16, y: 1284, len: 308, dir: "h" },
+    map: { x: 16, y: 540, len: 308, dir: "h" },
+    sketch: { x: 16, y: 1054, len: 308, dir: "h" },
+    call: { x: 16, y: 1418, len: 308, dir: "h" },
   },
 };
 const TITLES: Record<Layout, Record<keyof typeof AT.titles, { x: number; y: number }>> = {
   wide: {
     brief: { x: 24, y: 12 },
     ask: { x: 24, y: 248 },
-    map: { x: 506, y: 12 },
-    sketch: { x: 864, y: 12 },
-    call: { x: 1174, y: 12 },
+    map: { x: 514, y: 12 },
+    sketch: { x: 874, y: 12 },
+    call: { x: 1204, y: 12 },
   },
   compact: {
     brief: { x: 16, y: 10 },
     ask: { x: 16, y: 238 },
-    map: { x: 16, y: 534 },
-    sketch: { x: 16, y: 956 },
-    call: { x: 16, y: 1296 },
+    map: { x: 16, y: 552 },
+    sketch: { x: 16, y: 1066 },
+    call: { x: 16, y: 1430 },
   },
 };
 const TITLE_TEXT: Record<keyof typeof AT.titles, string> = {
@@ -566,8 +645,8 @@ const CH: Record<keyof typeof AT.titles, number> = { brief: 0, ask: 1, map: 2, s
    section, and up into the ring. */
 const LINK = {
   wide: {
-    line: "M252 404 C256 444 316 462 450 463 C760 466 1010 464 1098 446 C1150 435 1164 318 1172 178",
-    head: "M1163.5 188 L1172 176.5 L1179.5 189",
+    line: "M252 404 C256 444 316 462 450 463 C770 466 1030 464 1122 446 C1176 436 1192 318 1200 178",
+    head: "M1191.5 188 L1200 176.5 L1207.5 189",
   },
   compact: null,
 };
@@ -580,19 +659,22 @@ const SHOTS: Record<Layout, Shot[]> = {
     // brief, questions and map share the first view; sketch and call the second
     { t: 0, x: 0, y: 0, z: 1 },
     { t: 12.4, x: 0, y: 0, z: 1 },
-    { t: 13.9, x: 480, y: 0, z: 1 },
-    { t: 30.05, x: 480, y: 0, z: 1 },
+    { t: 13.9, x: 500, y: 0, z: 1 },
+    { t: 30.05, x: 500, y: 0, z: 1 },
     // the bell: pull back until the whole board fits
-    { t: 30.7, x: 0, y: 0, z: 920 / 1400 },
+    { t: 30.7, x: 0, y: 0, z: 920 / 1420 },
   ],
   compact: [
     { t: 0, x: 0, y: 0, z: 1 },
     { t: 7.9, x: 0, y: 0, z: 1 },
-    { t: 8.8, x: 0, y: 512, z: 1 },
-    { t: 12.9, x: 0, y: 512, z: 1 },
-    { t: 13.9, x: 0, y: 828, z: 1 },
-    { t: 24, x: 0, y: 828, z: 1 },
-    { t: 24.9, x: 0, y: 1278, z: 1 },
+    // each stop leaves the section's divider a little room under the frame
+    { t: 8.8, x: 0, y: 514, z: 1 },
+    { t: 12.9, x: 0, y: 514, z: 1 },
+    // the sketch sits on its own, a clear stretch of board below the map, so
+    // the shot can centre it without the map's foot showing over it
+    { t: 13.9, x: 0, y: 915, z: 1 },
+    { t: 24, x: 0, y: 915, z: 1 },
+    { t: 24.9, x: 0, y: 1392, z: 1 },
   ],
 };
 const easeInOut = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
@@ -657,7 +739,7 @@ function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; re
   const aimX = useTransform(t, (v) => shotAt(layout, v).x);
   const aimY = useTransform(t, (v) => shotAt(layout, v).y);
   const aimZ = useTransform(t, (v) => shotAt(layout, v).z);
-  const cam = { stiffness: 58, damping: 16, mass: 1, restDelta: 0.001 };
+  const cam = { stiffness: 50, damping: 15, mass: 1, restDelta: 0.0005 };
   const camX = useSpring(aimX, cam);
   const camY = useSpring(aimY, cam);
   const camZ = useSpring(aimZ, cam);
@@ -679,6 +761,36 @@ function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; re
   // Which marker is out of the tray: black while drawing, red while marking up
   const black = q >= 0.5 && q < BELL;
   const red = q >= BELL && q < AT.senior;
+
+  // What the visitor has picked up off the tray, if anything: a marker to
+  // write on the board with, or the eraser. Escape puts it back.
+  const [tool, setTool] = useState<Tool | null>(null);
+  // Once the round's done, a note by the tray says the markers are yours.
+  // Pick one up once and it's never written again.
+  const [tried, setTried] = useState(() => {
+    try {
+      return typeof window !== "undefined" && window.localStorage.getItem("hw-tried") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const cue = q >= AT.seniorItems[2][1] && !tried;
+  const pick = (next: Tool) => {
+    setTool((was) => (was === next ? null : next));
+    if (tried) return;
+    setTried(true);
+    try {
+      window.localStorage.setItem("hw-tried", "1");
+    } catch {
+      // private browsing: the note just comes back next visit
+    }
+  };
+  useEffect(() => {
+    if (!tool) return;
+    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setTool(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tool]);
 
   return (
     <div className="hw-whiteboard">
@@ -745,7 +857,7 @@ function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; re
             </div>
 
             {/* 04: the sketch, drawn as the clock runs */}
-            <div className="hw-abs" data-ch={3} style={at(P.sketch)}>
+            <div className="hw-abs hw-sketch-place" data-ch={3} data-layout={layout} style={at(P.sketch)}>
               <SketchArt layout={layout} t={t} />
             </div>
 
@@ -771,14 +883,14 @@ function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; re
               <Hand t={t} span={AT.call[2]} className="hw-hand hw-call-label">
                 giving up
               </Hand>
-              <span className="hw-call-line">
+              <GivenUp>
                 <Hand t={t} span={AT.call[3]} className="hw-hand hw-call-text">
                   splitting by item
                 </Hand>
                 <svg className="hw-ink hw-call-strike" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
                   <Stroke t={t} span={AT.callStrike} d="M-1 60 C34 57 70 58 101 52" width={7} ink="rgba(29,29,28,0.78)" ease={easeStroke} />
                 </svg>
-              </span>
+              </GivenUp>
               <CallBox t={t} span={AT.callBox} />
             </div>
 
@@ -798,38 +910,243 @@ function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; re
             <svg className="hw-abs hw-ink hw-tick" data-ch={5} style={at(P.tick)} viewBox="0 0 34 30" aria-hidden>
               <Stroke t={t} span={AT.tick} d="M4 16 C8 19 11 23 13 26 C17 17 23 9 31 3" width={2.6} />
             </svg>
-            <Piece on={on(AT.senior)} style={at(P.senior)} r={0} ch={5} reduced={reduced} kind="card">
-              <div className="hw-compare">
-                <span className="hw-compare-level">Senior</span>
-                <span className="hw-compare-text">The product is the awkward moment of asking, not the arithmetic.</span>
-              </div>
-            </Piece>
+            <SeniorTake t={t} style={at(P.senior)} />
           </motion.div>
+          <Doodles tool={tool} transform={transform} w={art.W} h={art.H} />
         </div>
+        <TryCue on={cue} />
       </div>
 
       {/* The ledge under the board, and what's lying on it */}
-      <div className="hw-tray" aria-hidden>
-        <span className="hw-tray-cap" data-side="l" />
-        <span className="hw-tray-cap" data-side="r" />
-        <span className="hw-tray-item hw-tray-pen" data-ink="black" data-out={black || undefined}>
+      {/* (a marker the round is using can't be picked up until it's put back) */}
+      <div className="hw-tray" data-cue={cue || undefined}>
+        <span className="hw-tray-cap" data-side="l" aria-hidden />
+        <span className="hw-tray-cap" data-side="r" aria-hidden />
+        <button
+          type="button"
+          className="hw-tray-item hw-tray-pen"
+          data-ink="black"
+          data-out={black || tool === "black" || undefined}
+          disabled={black && tool !== "black"}
+          aria-pressed={tool === "black"}
+          aria-label={tool === "black" ? "Put the black marker back" : "Pick up the black marker and draw on the board"}
+          onClick={() => pick("black")}
+        >
           <TrayMarker ink="#232322" />
-        </span>
-        <span className="hw-tray-item hw-tray-pen" data-ink="red" data-out={red || undefined}>
+        </button>
+        <button
+          type="button"
+          className="hw-tray-item hw-tray-pen"
+          data-ink="red"
+          data-out={red || tool === "red" || undefined}
+          disabled={red && tool !== "red"}
+          aria-pressed={tool === "red"}
+          aria-label={tool === "red" ? "Put the red marker back" : "Pick up the red marker and draw on the board"}
+          onClick={() => pick("red")}
+        >
           <TrayMarker ink={RED} />
-        </span>
-        <span className="hw-tray-item hw-tray-eraser">
+        </button>
+        <button
+          type="button"
+          className="hw-tray-item hw-tray-eraser"
+          data-out={tool === "eraser" || undefined}
+          aria-pressed={tool === "eraser"}
+          aria-label={tool === "eraser" ? "Put the eraser back" : "Pick up the eraser and wipe what you drew"}
+          onClick={() => pick("eraser")}
+        >
           <EraserArt />
-        </span>
+        </button>
       </div>
     </div>
+  );
+}
+
+/** What the call gives up, struck through. Point at it (or tap it) and the
+    line comes back off it, the pen running backwards, so you can read what
+    was traded away; let it be and it's struck through again. */
+function GivenUp({ children }: { children: ReactNode }) {
+  const [peek, setPeek] = useState(false);
+  return (
+    <span
+      className="hw-call-line hw-call-given"
+      data-peek={peek || undefined}
+      onClick={() => setPeek((p) => !p)}
+      onPointerLeave={(e) => e.pointerType === "mouse" && setPeek(false)}
+    >
+      {children}
+    </span>
+  );
+}
+
+/* ---- The visitor's own marks ----
+   Picked up off the tray, a marker writes on the board in the board's own ink:
+   the same width as the round's strokes, the same dry grain. The marks are
+   the visitor's, kept apart from the round's: they sit on a layer that moves
+   with the board under the camera, they never touch what the round drew, and
+   they dry and fade after a few seconds so the board never gets messy. The
+   eraser wipes them sooner. */
+type Tool = "black" | "red" | "eraser";
+type Doodle = { id: number; ink: string; d: string; pts: number[]; wiped?: boolean };
+const DOODLE_INK: Record<Exclude<Tool, "eraser">, string> = { black: "#1d1d1c", red: RED };
+const DOODLE_W = 2.8;
+/** How wide the eraser wipes, in screen px either side of the pointer */
+const WIPE = 15;
+
+/** A pen line through the points, smoothed through the midpoints between them */
+function inkPath(p: number[]) {
+  const f = (n: number) => n.toFixed(1);
+  if (p.length <= 2) return `M${f(p[0])} ${f(p[1])} l0.1 0.1`;
+  let d = `M${f(p[0])} ${f(p[1])}`;
+  for (let i = 2; i < p.length - 2; i += 2) d += ` Q${f(p[i])} ${f(p[i + 1])} ${f((p[i] + p[i + 2]) / 2)} ${f((p[i + 1] + p[i + 3]) / 2)}`;
+  return `${d} L${f(p[p.length - 2])} ${f(p[p.length - 1])}`;
+}
+const touches = (pts: number[], x: number, y: number, r: number) => {
+  for (let i = 0; i < pts.length; i += 2) if ((pts[i] - x) ** 2 + (pts[i + 1] - y) ** 2 < r * r) return true;
+  return false;
+};
+
+/** Written low on the board by the tray once the round's over, in the faded
+    marker of the key: an aside, and an arrow down to the markers */
+function TryCue({ on }: { on: boolean }) {
+  return (
+    <span className="hw-cue" data-on={on || undefined} aria-hidden>
+      <svg className="hw-ink hw-cue-arrow" viewBox="0 0 40 34" aria-hidden>
+        <path pathLength={1} d="M35 5 C24 2 10 6 8 17 C7 22 8 26 10 30" />
+        <path pathLength={1} d="M4.5 24.5 L10 30.5 L14.5 24" />
+      </svg>
+      <span className="hw-hand hw-cue-text">your turn, pick one up</span>
+    </span>
+  );
+}
+
+/** The cursor is the thing in your hand: the marker by its tip, or the eraser */
+const cursorFor = (tool: Tool) => {
+  const svg =
+    tool === "eraser"
+      ? `<svg xmlns='http://www.w3.org/2000/svg' width='34' height='26'><g transform='rotate(-8 17 13)'><rect x='3' y='5' width='28' height='12' rx='2.5' fill='#f4f2ed' stroke='#1d1d1c' stroke-opacity='.45'/><rect x='3.5' y='14' width='27' height='5' rx='1.5' fill='#5e5d59'/><path d='M7 8.5 H27' stroke='#000' stroke-opacity='.12'/></g></svg>`
+      : `<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><g transform='translate(2 30) rotate(-45) translate(0 -16)'><path d='M0.5 16 L5 13.6 L5 18.4 Z' fill='${DOODLE_INK[tool]}'/><path d='M5 12.6 L10 11 L10 21 L5 19.4 Z' fill='#d9d7d1' stroke='#1d1d1c' stroke-opacity='.35' stroke-width='.6'/><rect x='10' y='10.4' width='22' height='11.2' rx='2' fill='#f2f1ec' stroke='#1d1d1c' stroke-opacity='.4' stroke-width='.7'/><rect x='16' y='10.4' width='9' height='11.2' fill='${DOODLE_INK[tool]}'/></g></svg>`;
+  const at = tool === "eraser" ? "17 15" : "2 30";
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${at}, crosshair`;
+};
+
+function Doodles({ tool, transform, w, h }: { tool: Tool | null; transform: MotionValue<string>; w: number; h: number }) {
+  const [doodles, setDoodles] = useState<Doodle[]>([]);
+  const layer = useRef<SVGSVGElement>(null);
+  const live = useRef<SVGPathElement>(null);
+  const pts = useRef<number[] | null>(null);
+  const last = useRef<[number, number] | null>(null);
+  const ids = useRef(1);
+
+  // the pointer, in the board's own units: the layer is the board's size,
+  // carried by the same camera, so its box on screen says how
+  const toBoard = (e: PointerEvent<HTMLElement>) => {
+    const r = layer.current!.getBoundingClientRect();
+    const k = r.width / w;
+    return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k, k };
+  };
+
+  const wipe = (x: number, y: number, k: number) => {
+    // a fast stroke of the eraser covers the ground between two readings
+    const from = last.current ?? [x, y];
+    const r = WIPE / k;
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - from[0], y - from[1]) / (r * 0.6)));
+    setDoodles((ds) => {
+      let hit = false;
+      const out = ds.map((d) => {
+        if (d.wiped) return d;
+        for (let i = 1; i <= steps; i++) {
+          const px = from[0] + ((x - from[0]) * i) / steps;
+          const py = from[1] + ((y - from[1]) * i) / steps;
+          if (touches(d.pts, px, py, r)) {
+            hit = true;
+            return { ...d, wiped: true };
+          }
+        }
+        return d;
+      });
+      return hit ? out : ds;
+    });
+    last.current = [x, y];
+  };
+
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (!tool || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // drawn without capture: the stroke ends if the pointer leaves
+    }
+    const { x, y, k } = toBoard(e);
+    if (tool === "eraser") {
+      last.current = null;
+      pts.current = [];
+      wipe(x, y, k);
+      return;
+    }
+    pts.current = [x, y];
+    live.current?.setAttribute("d", inkPath(pts.current));
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const p = pts.current;
+    if (!p || !tool) return;
+    const { x, y, k } = toBoard(e);
+    if (tool === "eraser") return wipe(x, y, k);
+    // a point every screen pixel or so: enough to follow the hand, no more
+    const lx = p[p.length - 2];
+    const ly = p[p.length - 1];
+    if ((x - lx) ** 2 + (y - ly) ** 2 < (1.2 / k) ** 2) return;
+    p.push(x, y);
+    live.current?.setAttribute("d", inkPath(p));
+  };
+  const up = () => {
+    const p = pts.current;
+    pts.current = null;
+    last.current = null;
+    if (!p || !tool || tool === "eraser" || !p.length) return;
+    live.current?.setAttribute("d", "");
+    const d: Doodle = { id: ids.current++, ink: DOODLE_INK[tool], d: inkPath(p), pts: p };
+    // the board only holds so much: the oldest marks go first
+    setDoodles((ds) => [...ds.slice(-60), d]);
+  };
+  const gone = (id: number) => setDoodles((ds) => ds.filter((d) => d.id !== id));
+
+  return (
+    <>
+      <motion.svg ref={layer} className="hw-ink hw-doodles" width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ transform }} aria-hidden>
+        {doodles.map((d) => (
+          <path
+            key={d.id}
+            className="hw-doodle"
+            data-wiped={d.wiped || undefined}
+            d={d.d}
+            stroke={d.ink}
+            strokeWidth={DOODLE_W}
+            onAnimationEnd={() => gone(d.id)}
+          />
+        ))}
+        <path ref={live} className="hw-doodle-live" stroke={tool && tool !== "eraser" ? DOODLE_INK[tool] : "none"} strokeWidth={DOODLE_W} />
+      </motion.svg>
+      {tool && (
+        <div
+          className="hw-doodle-pad"
+          data-tool={tool}
+          style={{ cursor: cursorFor(tool) }}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+          onLostPointerCapture={up}
+        />
+      )}
+    </>
   );
 }
 
 /** Faint traces of earlier rounds, never quite wiped */
 function Ghosts() {
   return (
-    <svg className="hw-ghosts" viewBox="0 0 1400 480" preserveAspectRatio="none" aria-hidden>
+    <svg className="hw-ghosts" viewBox="0 0 1420 480" preserveAspectRatio="none" aria-hidden>
       <g fill="none" stroke="#111" strokeWidth={14} strokeLinecap="round">
         <path d="M1180 412 C1230 400 1290 406 1344 392" />
         <path d="M40 410 C90 402 140 408 196 398" />
@@ -851,21 +1168,72 @@ function ringPath(w: number, h: number) {
 }
 
 /** A faint dotted rule between two phases, run out as the clock reaches it */
+/**
+ * Where one phase ends and the next begins: one long, light line in grey
+ * marker, drawn freehand. It isn't ruled: it wanders a fraction either side of
+ * true and bows a little where the arm swung. The tip touches down softly and
+ * lifts off softly, so the line comes out of nothing at one end and goes back
+ * to nothing at the other.
+ */
 function Divider({ t, span, rule, ch }: { t: MotionValue<number>; span: readonly [number, number]; rule: Rule; ch: number }) {
   const v = rule.dir === "v";
-  const clip = useTransform(t, (now) => {
-    const p = Math.min(1, Math.max(0, (now - span[0]) / (span[1] - span[0])));
-    const rest = `${((1 - p) * 100).toFixed(1)}%`;
-    return v ? `inset(0 0 ${rest} 0)` : `inset(0 ${rest} 0 0)`;
-  });
+  const id = useId();
+  const L = rule.len;
+  const pad = 4;
+  const seed = Math.round(rule.x * 7 + rule.y * 3 + L);
+  const d = useMemo(() => {
+    const rnd = seeded(seed);
+    const bow = (rnd() - 0.5) * 2.2;
+    const drift = (rnd() - 0.5) * 1.2;
+    // a few gentle waypoints, joined smoothly: never a straight edge
+    const n = Math.max(3, Math.round(L / 90));
+    const pts: [number, number][] = [];
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * L;
+      const c = pad + bow * Math.sin((Math.PI * i) / n) + (drift * i) / n + (i > 0 && i < n ? (rnd() - 0.5) * 0.7 : 0);
+      pts.push(v ? [c, a] : [a, c]);
+    }
+    let path = `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}`;
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1];
+      const [x1, y1] = pts[i];
+      const mx = (x0 + x1) / 2;
+      const my = (y0 + y1) / 2;
+      path += i === 1 ? ` L${mx.toFixed(2)} ${my.toFixed(2)}` : ` Q${x0.toFixed(2)} ${y0.toFixed(2)} ${mx.toFixed(2)} ${my.toFixed(2)}`;
+      if (i === pts.length - 1) path += ` L${x1.toFixed(2)} ${y1.toFixed(2)}`;
+    }
+    return path;
+  }, [seed, L, v]);
+  const w = v ? pad * 2 : L;
+  const h = v ? L : pad * 2;
   return (
-    <motion.span
+    <svg
       className="hw-abs hw-rule"
-      data-dir={rule.dir}
       data-ch={ch}
       aria-hidden
-      style={{ left: rule.x, top: rule.y, width: v ? 3 : rule.len, height: v ? rule.len : 3, clipPath: clip }}
-    />
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      style={{ left: v ? rule.x - pad : rule.x, top: v ? rule.y : rule.y - pad }}
+    >
+      <defs>
+        {/* the tip touching down and lifting off: faded in and out at the ends */}
+        <linearGradient id={`${id}-fade`} x1="0" y1="0" x2={v ? 0 : 1} y2={v ? 1 : 0}>
+          <stop offset="0" stopColor="#fff" stopOpacity="0" />
+          <stop offset="0.12" stopColor="#fff" stopOpacity="1" />
+          <stop offset="0.88" stopColor="#fff" stopOpacity="1" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0" />
+        </linearGradient>
+        <mask id={`${id}-ends`} maskUnits="userSpaceOnUse" x={0} y={0} width={w} height={h}>
+          <rect x={0} y={0} width={w} height={h} fill={`url(#${id}-fade)`} />
+        </mask>
+      </defs>
+      <g mask={`url(#${id}-ends)`}>
+        <g className="hw-rule-ink">
+          <Stroke t={t} span={span} d={d} width={1.15} ink="#9c9b96" />
+        </g>
+      </g>
+    </svg>
   );
 }
 
@@ -919,7 +1287,7 @@ const easeStroke = (v: number) => (v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v
  * the top left, round the corners a little soft, and past where it started,
  * the way a box drawn in one go closes.
  */
-function CallBox({ t, span }: { t: MotionValue<number>; span: readonly [number, number] }) {
+function CallBox({ t, span, ink = "#1d1d1c" }: { t: MotionValue<number>; span: readonly [number, number]; ink?: string }) {
   const [ref, size] = useBoxSize<HTMLSpanElement>();
   const d = useMemo(() => {
     if (!size) return null;
@@ -941,10 +1309,52 @@ function CallBox({ t, span }: { t: MotionValue<number>; span: readonly [number, 
     <span ref={ref} className="hw-call-box" aria-hidden>
       {size && d && (
         <svg className="hw-ink" width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`}>
-          <Stroke t={t} span={span} d={d} width={2} ink="#1d1d1c" ease={easeStroke} />
+          <Stroke t={t} span={span} d={d} width={2} ink={ink} ease={easeStroke} />
         </svg>
       )}
     </span>
+  );
+}
+
+/** The green marker: a senior designer's read of the same brief */
+const GREEN = "#2e8a57";
+const SENIOR_ITEMS = ["send the nudge for them", "pay by link, no app", "split by item, later"];
+
+/**
+ * After the markup, how a senior designer framed the same brief, in their own
+ * hand and their own green: what they saw the problem to be, starred, then
+ * what they'd build, in the order they'd build it. Boxed last, like the call.
+ */
+function SeniorTake({ t, style }: { t: MotionValue<number>; style: CSSProperties }) {
+  return (
+    <div className="hw-abs hw-senior" data-ch={5} style={style}>
+      <Hand t={t} span={AT.seniorLabel} className="hw-hand hw-senior-label">
+        how a senior framed it
+      </Hand>
+      <span className="hw-senior-lead">
+        <svg className="hw-ink hw-senior-star" viewBox="0 0 20 20" aria-hidden>
+          <Stroke
+            t={t}
+            span={AT.seniorStar}
+            d="M10 1.8 L12.3 7.4 L18.2 7.7 L13.6 11.5 L15.2 17.4 L10 14.1 L4.9 17.6 L6.4 11.6 L1.8 7.9 L7.8 7.3 Z"
+            width={1.7}
+            ink={GREEN}
+          />
+        </svg>
+        <Hand t={t} span={AT.seniorLine} className="hw-hand hw-senior-line">
+          asking is the hard part
+        </Hand>
+      </span>
+      <span className="hw-senior-list">
+        {SENIOR_ITEMS.map((text, i) => (
+          <Hand key={text} t={t} span={AT.seniorItems[i]} className="hw-hand hw-senior-item">
+            <span className="hw-senior-n">{i + 1}</span>
+            {text}
+          </Hand>
+        ))}
+      </span>
+      <CallBox t={t} span={AT.seniorBox} ink={GREEN} />
+    </div>
   );
 }
 
@@ -969,6 +1379,7 @@ function Hand({
   style,
   ch,
   layout,
+  lit,
   children,
 }: {
   t: MotionValue<number>;
@@ -977,6 +1388,7 @@ function Hand({
   style?: CSSProperties;
   ch?: number;
   layout?: Layout;
+  lit?: boolean;
   children: ReactNode;
 }) {
   const n = Math.max(1, wordsIn(children));
@@ -990,7 +1402,7 @@ function Hand({
     return `linear-gradient(90deg, #000 calc(${at}% - ${((1 - p) * 14).toFixed(1)}px), transparent calc(${at}% + ${(p * 14).toFixed(1)}px))`;
   });
   return (
-    <motion.span className={className} data-ch={ch} data-layout={layout} style={{ ...style, maskImage: mask, WebkitMaskImage: mask }}>
+    <motion.span className={className} data-ch={ch} data-layout={layout} data-on={lit || undefined} style={{ ...style, maskImage: mask, WebkitMaskImage: mask }}>
       {children}
     </motion.span>
   );
@@ -1029,40 +1441,102 @@ function Piece({
   kind: "card" | "sticky" | "paper";
   children: ReactNode;
 }) {
+  // A sticky can be peeled and put back: it lands a degree or two off where
+  // it was, as a hand never puts one back quite square. Taken off the board
+  // (a scrub back past it) it forgets, and goes up square next time.
+  const [moved, setMoved] = useState<{ from: number; to: number; n: number } | null>(null);
+  if (!on && moved) setMoved(null);
+  const peel = () => {
+    if (kind !== "sticky" || !on) return;
+    const from = moved?.to ?? 0;
+    const n = (moved?.n ?? 0) + 1;
+    const to = (n % 2 ? -1 : 1) * (0.7 + Math.random() * 1.5);
+    setMoved({ from, to, n });
+  };
+  const animate = !on ? LEAVE[kind](r) : moved ? RESTICK(r + moved.from, r + moved.to) : ARRIVE[kind](r);
+  const transition = reduced ? { duration: 0 } : !on ? { duration: 0.2, ease: EASE } : moved ? RESTICK_T : ARRIVE_T[kind];
   return (
     <div className="hw-abs" data-ch={ch} style={style}>
-      <motion.div
-        className={`hw-piece hw-piece--${kind}`}
-        initial={false}
-        animate={on ? ARRIVE[kind](r) : LEAVE[kind](r)}
-        transition={reduced ? { duration: 0 } : on ? ARRIVE_T[kind] : { duration: 0.2, ease: EASE }}
-      >
+      <motion.div className={`hw-piece hw-piece--${kind}`} initial={false} animate={animate} transition={transition}>
         {/* under a pointer it lifts off the board a little, as if touched */}
-        <div className="hw-touch">{children}</div>
+        <div className="hw-touch" data-peel={kind === "sticky" || undefined} onClick={kind === "sticky" ? peel : undefined}>
+          {children}
+        </div>
       </motion.div>
     </div>
   );
 }
 
+/* Peeled and put back: the foot comes away first and the glue lets go, the
+   note lifts clear a few px, turns as the hand repositions it, and is
+   pressed back on from the top the way it first went up. */
+const RESTICK = (from: number, to: number): TargetAndTransition => {
+  const s = to > from ? 1 : -1;
+  return {
+    opacity: 1,
+    transformPerspective: 640,
+    x: [0, 0.6, 1.2, 0, 0, 0],
+    y: [0, -3, -8, 0, 0, 0],
+    scale: [1, 1.01, 1.03, 0.995, 1.001, 1],
+    rotate: [from, from + 0.3 * s, (from + to) / 2 + 1.6 * s, to - 0.3 * s, to + 0.08 * s, to],
+    rotateX: [0, 18, 26, -3, 1.6, 0],
+    "--lift": [0, 0.45, 0.85, 0, 0.12, 0],
+  };
+};
+const RESTICK_T: Transition = {
+  duration: 0.95,
+  times: [0, 0.16, 0.42, 0.62, 0.8, 1],
+  ease: [
+    [0.5, 0, 0.75, 0],
+    [0.25, 0.6, 0.4, 1],
+    [0.45, 0, 0.8, 0.5],
+    [0.3, 0, 0.3, 1],
+    [0.45, 0, 0.3, 1],
+  ],
+};
+
 /* How each thing reaches the board.
-   A sticky is slapped on: it comes in a little large and turned, still off
-   the board (its shadow wide), speeds up into it, and its foot settles a
-   hair past square before it rests.
+   A sticky is put up the way a hand does it. It comes in held by its foot,
+   tipped toward you and a little turned, its shadow wide and soft. The glue
+   strip at the top touches first. Then the thumb runs down it: the note
+   flattens onto the board from the top, its foot pressed a touch past flat,
+   and the paper springs back off the board a hair before it lies still, its
+   shadow pulling in tight under it.
    Paper is offered up and pinned: the magnet stops it, and it swings once
    on the magnet before it hangs still. Cards just arrive. */
 type Kind = "card" | "sticky" | "paper";
 const ARRIVE: Record<Kind, (r: number) => TargetAndTransition> = {
-  sticky: (r) => ({ opacity: 1, y: [-10, 1, 0], scale: [1.1, 0.985, 1], rotate: [r + 6, r - 0.8, r], "--lift": [1, 0, 0] }),
+  sticky: (r) => ({
+    opacity: 1,
+    transformPerspective: 640,
+    x: [7, 1, 0, 0, 0],
+    y: [-22, -1, 0, 0, 0],
+    scale: [1.07, 1.012, 0.994, 1.002, 1],
+    rotate: [r + 7, r + 1.4, r - 0.35, r + 0.1, r],
+    rotateX: [34, 24, -3.5, 2.2, 0],
+    "--lift": [1, 0.62, 0, 0.14, 0],
+  }),
   paper: (r) => ({ opacity: 1, y: 0, scale: 1, rotate: r, "--lift": 0 }),
   card: (r) => ({ opacity: 1, y: 0, scale: 1, rotate: r, filter: "blur(0px)" }),
 };
 const LEAVE: Record<Kind, (r: number) => TargetAndTransition> = {
-  sticky: (r) => ({ opacity: 0, y: -10, scale: 1.1, rotate: r + 6, "--lift": 1 }),
+  sticky: (r) => ({ opacity: 0, transformPerspective: 640, x: 7, y: -22, scale: 1.07, rotate: r + 7, rotateX: 34, "--lift": 1 }),
   paper: (r) => ({ opacity: 0, y: -14, scale: 1.02, rotate: r + 5, "--lift": 1 }),
   card: (r) => ({ opacity: 0, y: 10, scale: 0.96, rotate: r, filter: "blur(6px)" }),
 };
 const ARRIVE_T: Record<Kind, Transition> = {
-  sticky: { duration: 0.46, times: [0, 0.5, 1], ease: [[0.55, 0, 0.9, 0.4], [0.2, 0.7, 0.3, 1]], opacity: { duration: 0.12, ease: EASE } },
+  sticky: {
+    duration: 0.82,
+    // reach in and touch, the thumb's quick press, the paper's spring back, and rest
+    times: [0, 0.34, 0.56, 0.76, 1],
+    ease: [
+      [0.4, 0, 0.8, 0.5],
+      [0.3, 0.6, 0.4, 1],
+      [0.3, 0, 0.3, 1],
+      [0.45, 0, 0.3, 1],
+    ],
+    opacity: { duration: 0.14, ease: EASE },
+  },
   paper: {
     y: { type: "spring", duration: 0.5, bounce: 0.15 },
     scale: { type: "spring", duration: 0.5, bounce: 0 },
@@ -1469,8 +1943,9 @@ const START = { x: SPINE, y: 11 };
 const FINISH = { x: SPINE, y: 348, label: { x: 256, y: 337, text: "settled" } };
 /** The highlighter swipe across the pain point, and what it's called */
 const PAIN = { d: "M-7 276 C34 273 92 272 137 268", label: { x: 4, y: 298 } };
+type KeyShape = Shape | "start" | "end";
 /** The key: one row per shape, top left of the section */
-const KEY_ROWS: { shape: Shape | "start" | "end"; text: string }[] = [
+const KEY_ROWS: { shape: KeyShape; text: string }[] = [
   { shape: "start", text: "start" },
   { shape: "pill", text: "event" },
   { shape: "box", text: "step" },
@@ -1499,8 +1974,11 @@ const circlePath = (cx: number, cy: number, r: number) =>
 
 /* The map's pieces in drawing order, each with a weight for its share of the
    chapter: down the spine, out along the no branch and its loop, on to the
-   end, then the pain point marked, and the key last, as a designer would */
+   end, then the pain point marked. The key goes up first, as a designer
+   sets out the notation before using it, so each shape is already explained
+   by the time it appears in the flow */
 const MAP_ORDER: [string, number][] = [
+  ["key", 1.6],
   ["start", 0.5],
   ["link:toDinner", 0.35],
   ["shape:dinner", 1],
@@ -1526,7 +2004,6 @@ const MAP_ORDER: [string, number][] = [
   ["text:finish", 0.5],
   ["pain", 0.7],
   ["text:pain", 0.8],
-  ["key", 1.4],
 ];
 const MAP_SPAN: Record<string, [number, number]> = (() => {
   const total = MAP_ORDER.reduce((a, [, w]) => a + w, 0);
@@ -1551,19 +2028,49 @@ function InkDot({ t, span, cx, cy, r, fill }: { t: MotionValue<number>; span: re
   return <motion.circle cx={cx} cy={cy} r={r} fill={fill} style={{ opacity }} />;
 }
 
+/** A pass of highlighter round a shape in the flow, only once it's drawn */
+function KeyGlow({ t, done, d, on, delay }: { t: MotionValue<number>; done: number; d: string; on: boolean; delay: number }) {
+  const drawn = useTransform(t, (v) => (v >= done ? 1 : 0));
+  return (
+    <g className="hw-key-glow" data-on={on || undefined} style={{ transitionDelay: `${delay}ms` }}>
+      <motion.path d={d} style={{ opacity: drawn }} fill="none" stroke={CALL_HIGHLIGHT} strokeWidth={9} strokeLinecap="round" strokeLinejoin="round" />
+    </g>
+  );
+}
+
 function JourneyMap({ t, layout }: { t: MotionValue<number>; layout: Layout }) {
   const k = layout === "wide" ? 1 : 304 / FLOW_W;
   const keySpan = MAP_SPAN.key;
+  // each row of the key: its symbol drawn, then its name written beside it
   const keyRow = (i: number): [number, number] => {
     const d = (keySpan[1] - keySpan[0]) / KEY_ROWS.length;
-    return [keySpan[0] + d * i, keySpan[0] + d * (i + 1)];
+    return [keySpan[0] + d * i, keySpan[0] + d * (i + 0.4)];
   };
+  const keyText = (i: number): [number, number] => {
+    const d = (keySpan[1] - keySpan[0]) / KEY_ROWS.length;
+    return [keySpan[0] + d * (i + 0.4), keySpan[0] + d * (i + 1)];
+  };
+  // Point at a row of the key, or at a shape in the flow, and every shape of
+  // that kind gets a pass of highlighter: the notation, read back
+  const [hot, setHot] = useState<KeyShape | null>(null);
+  const lights = (shape: KeyShape) => ({
+    onPointerEnter: (e: PointerEvent<HTMLElement>) => e.pointerType === "mouse" && setHot(shape),
+    onPointerLeave: (e: PointerEvent<HTMLElement>) => e.pointerType === "mouse" && setHot(null),
+    onClick: () => setHot((h) => (h === shape ? null : shape)),
+  });
+  let glow = 0;
+  const glowFor = (shape: KeyShape, key: string, d: string) => (
+    <KeyGlow key={`glow:${key}`} t={t} done={MAP_SPAN[key][1]} d={d} on={hot === shape} delay={hot === shape ? glow++ * 45 : 0} />
+  );
   return (
     <div className="hw-map" style={{ width: FLOW_W * k, height: FLOW_H * k }}>
       <div className="hw-flow" style={{ width: FLOW_W, height: FLOW_H, transform: k === 1 ? undefined : `scale(${k})` }}>
         <svg className="hw-ink hw-flow-ink" width={FLOW_W} height={FLOW_H} viewBox={`0 0 ${FLOW_W} ${FLOW_H}`} aria-hidden>
           {/* under everything, so the outline and the words sit on top of it */}
           <Stroke t={t} span={MAP_SPAN.pain} d={PAIN.d} width={21} ink={HIGHLIGHT} cap="butt" />
+          {glowFor("start", "start", circlePath(START.x, START.y, 8))}
+          {NODES.map((n) => glowFor(n.shape, `shape:${n.key}`, shapePath(n)))}
+          {glowFor("end", "finish", circlePath(FINISH.x, FINISH.y, 12))}
           <InkDot t={t} span={MAP_SPAN.start} cx={START.x} cy={START.y} r={7} fill={INK} />
           {NODES.map((n) => (
             <Stroke key={n.key} t={t} span={MAP_SPAN[`shape:${n.key}`]} d={shapePath(n)} width={1.9} ink={INK} />
@@ -1624,10 +2131,19 @@ function JourneyMap({ t, layout }: { t: MotionValue<number>; layout: Layout }) {
           pain point
         </Hand>
         {KEY_ROWS.map((r, i) => (
-          <Hand key={r.text} t={t} span={keyRow(i)} className="hw-hand hw-map-key" style={{ left: 26, top: KEY.y + i * KEY.row }}>
+          <Hand key={r.text} t={t} span={keyText(i)} className="hw-hand hw-map-key" lit={hot === r.shape} style={{ left: 26, top: KEY.y + i * KEY.row }}>
             {r.text}
           </Hand>
         ))}
+        {/* where a pointer can find them: each row of the key, each shape */}
+        {KEY_ROWS.map((r, i) => (
+          <span key={`hit:${r.text}`} className="hw-key-hit" style={{ left: -4, top: KEY.y + i * KEY.row - 2, width: 96, height: KEY.row }} {...lights(r.shape)} />
+        ))}
+        {NODES.map((n) => (
+          <span key={`hit:${n.key}`} className="hw-key-hit" style={{ left: n.x, top: n.y, width: n.w, height: n.h }} {...lights(n.shape)} />
+        ))}
+        <span className="hw-key-hit" style={{ left: START.x - 10, top: START.y - 10, width: 20, height: 20 }} {...lights("start")} />
+        <span className="hw-key-hit" style={{ left: FINISH.x - 14, top: FINISH.y - 14, width: 28, height: 28 }} {...lights("end")} />
       </div>
     </div>
   );
@@ -1701,20 +2217,20 @@ function SketchArt({ layout, t }: { layout: Layout; t: MotionValue<number> }) {
 function InkFilter() {
   return (
     <svg className="hw-defs" width="0" height="0" aria-hidden focusable="false">
-      <filter id="hw-ink" x="-2%" y="-2%" width="104%" height="104%" colorInterpolationFilters="sRGB">
-        <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="2" seed="4" result="warp" />
-        <feDisplacementMap in="SourceGraphic" in2="warp" scale="1.6" xChannelSelector="R" yChannelSelector="G" result="ragged" />
+      {/* Marker ink on a board is never solid: it goes on dry in places, so the
+          white shows through it in a fine grain. (Only the grain: a displaced,
+          ragged edge looked a shade more real but cost every moving stroke a
+          full-resolution filter pass each frame, and the motion stuttered.) */}
+      <filter id="hw-ink" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
         <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="2" seed="9" result="grain" />
         <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -0.9 1.34" result="dry" />
-        <feComposite in="ragged" in2="dry" operator="in" />
+        <feComposite in="SourceGraphic" in2="dry" operator="in" />
       </filter>
-      {/* the same ink, drawn slowly: the edge barely wavers, the dryness stays */}
-      <filter id="hw-ink-calm" x="-2%" y="-2%" width="104%" height="104%" colorInterpolationFilters="sRGB">
-        <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="1" seed="4" result="warp" />
-        <feDisplacementMap in="SourceGraphic" in2="warp" scale="0.5" xChannelSelector="R" yChannelSelector="G" result="steady" />
+      {/* the same ink, drawn slowly and lighter: less of it dry */}
+      <filter id="hw-ink-calm" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
         <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="2" seed="9" result="grain" />
         <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -0.7 1.3" result="dry" />
-        <feComposite in="steady" in2="dry" operator="in" />
+        <feComposite in="SourceGraphic" in2="dry" operator="in" />
       </filter>
     </svg>
   );
@@ -1788,8 +2304,10 @@ function TrayMarker({ ink }: { ink: string }) {
         {/* the printed band, a hairline either side, and a short white rule */}
         <path d="M17 2.5 L49 2.25 L49 14.75 L17 14.5 Z" fill={ink} />
         <path d="M14.6 2.52 L15.4 2.51 L15.4 14.49 L14.6 14.48 Z M50.6 2.24 L51.4 2.23 L51.4 14.77 L50.6 14.76 Z" fill={ink} opacity="0.85" />
-        <rect x="22" y="8.1" width="15" height="1.1" rx="0.55" fill="#fff" opacity="0.7" />
-        <rect x="39" y="8.1" width="5" height="1.1" rx="0.55" fill="#fff" opacity="0.45" />
+        <g className="hw-pen-print">
+          <rect x="22" y="8.1" width="15" height="1.1" rx="0.55" fill="#fff" opacity="0.7" />
+          <rect x="39" y="8.1" width="5" height="1.1" rx="0.55" fill="#fff" opacity="0.45" />
+        </g>
         <path d="M4 2.6 L78 2 L78 15 L4 14.4 C3 14.4 2.6 13.6 2.6 12.6 L2.6 4.4 C2.6 3.4 3 2.6 4 2.6 Z" fill={`url(#${matt})`} />
         {/* the collar the cap pushes onto */}
         <rect x="76.5" y="1.5" width="3.6" height="14" rx="0.8" fill="#d9d7d1" />
@@ -1807,11 +2325,16 @@ function TrayMarker({ ink }: { ink: string }) {
         {/* the end of the cap catches the light as a dome */}
         <ellipse cx="116.2" cy="5.2" rx="1.6" ry="2.4" fill="#fff" opacity="0.22" />
       </g>
-      {/* the clip, standing proud along the top, and its shadow on the cap */}
-      <path d="M97 2.6 L112 2.6 C113.2 2.6 113.4 3.4 112.6 3.8" fill="none" stroke="#000" strokeOpacity="0.28" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={ink} />
-      <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={`url(#${clip})`} />
-      <path d="M96.2 -1.1 L111.4 -1.1" stroke="#fff" strokeOpacity="0.55" strokeWidth="0.5" strokeLinecap="round" />
+      {/* the clip, standing proud along the top, and its shadow on the cap.
+          Touched, the pen rolls a little toward you against the lip and back:
+          the clip turns down to face you, the print slides round the barrel,
+          and the light along the top stays where it is. */}
+      <g className="hw-pen-clip">
+        <path d="M97 2.6 L112 2.6 C113.2 2.6 113.4 3.4 112.6 3.8" fill="none" stroke="#000" strokeOpacity="0.28" strokeWidth="1.4" strokeLinecap="round" />
+        <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={ink} />
+        <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={`url(#${clip})`} />
+        <path d="M96.2 -1.1 L111.4 -1.1" stroke="#fff" strokeOpacity="0.55" strokeWidth="0.5" strokeLinecap="round" />
+      </g>
       {/* the sharpest line of light, along the top of the barrel and the cap */}
       <path d="M5 5 L75 4.5 M82 4 L112 4" stroke="#fff" strokeOpacity="0.7" strokeWidth="0.7" strokeLinecap="round" />
     </svg>

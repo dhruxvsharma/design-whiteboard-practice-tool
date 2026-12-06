@@ -3571,8 +3571,95 @@ body {
     transform 340ms cubic-bezier(0.5, 0, 0.75, 0),
     opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) 140ms;
 }
+/* The note by the tray: written in once the round's done, the words first
+   and then the arrow down to the markers; gone once one's been picked up. */
+.hw-cue {
+  position: absolute;
+  z-index: 2;
+  left: calc(14px + 7% + 18px);
+  bottom: 22px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hw-cue[data-on] { opacity: 1; transition-duration: 0ms; }
+.hw-cue-text {
+  order: 2;
+  margin-bottom: 16px;
+  font-size: 17px;
+  color: #6b6a66;
+  white-space: nowrap;
+  clip-path: inset(-20% 100% -20% 0);
+  transition: clip-path 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hw-cue[data-on] .hw-cue-text { clip-path: inset(-20% -4% -20% 0); transition: clip-path 1000ms cubic-bezier(0.45, 0.05, 0.4, 1) 700ms; }
+.hw-cue-arrow { order: 1; width: 40px; height: 34px; }
+.hw-cue-arrow path { fill: none; stroke: #6b6a66; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 200ms; }
+.hw-cue[data-on] .hw-cue-arrow path:first-child { stroke-dashoffset: 0; transition: stroke-dashoffset 480ms cubic-bezier(0.45, 0, 0.3, 1) 1750ms; }
+.hw-cue[data-on] .hw-cue-arrow path:last-child { stroke-dashoffset: 0; transition: stroke-dashoffset 160ms cubic-bezier(0.3, 0, 0.3, 1) 2230ms; }
+/* on a phone there's less board under the last card: smaller, and lower */
+.hw-frame[data-layout="compact"] .hw-cue { left: calc(10px + 6% + 8px); bottom: 10px; }
+.hw-frame[data-layout="compact"] .hw-cue-arrow { width: 26px; height: 22px; }
+.hw-frame[data-layout="compact"] .hw-cue-text { margin-bottom: 9px; font-size: 15px; }
+@media (prefers-reduced-motion: reduce) {
+  .hw-cue-text, .hw-cue[data-on] .hw-cue-text, .hw-cue-arrow path, .hw-cue[data-on] .hw-cue-arrow path { transition: none !important; }
+}
+/* as the arrow lands, the black marker rolls once against the lip: here */
+@media (prefers-reduced-motion: no-preference) {
+  .hw-tray[data-cue] .hw-tray-pen[data-ink="black"]:not([data-out]) svg { animation: hw-roll 1.1s cubic-bezier(0.3, 0.7, 0.4, 1) 2.5s; }
+  .hw-tray[data-cue] .hw-tray-pen[data-ink="black"]:not([data-out]) .hw-pen-clip { animation: hw-roll-clip 1.1s cubic-bezier(0.3, 0.7, 0.4, 1) 2.5s; }
+  .hw-tray[data-cue] .hw-tray-pen[data-ink="black"]:not([data-out]) .hw-pen-print { animation: hw-roll-print 1.1s cubic-bezier(0.3, 0.7, 0.4, 1) 2.5s; }
+}
+/* the tray's things can be picked up: they're buttons, drawn as themselves */
+button.hw-tray-item { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button.hw-tray-item:disabled { cursor: default; }
+button.hw-tray-item:focus-visible { outline: 2px solid rgba(229, 72, 77, 0.55); outline-offset: 3px; border-radius: 4px; }
+.hw-tray-eraser {
+  transition:
+    transform 560ms cubic-bezier(0.3, 1.45, 0.55, 1),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hw-tray-eraser[data-out] {
+  opacity: 0;
+  transform: translate(-8px, -26px) rotate(7deg);
+  transition:
+    transform 340ms cubic-bezier(0.5, 0, 0.75, 0),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) 140ms;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .hw-tray-eraser:not([data-out]):hover { transform: translateY(-1.5px); transition-duration: 260ms; }
+}
 /* at the bell the black goes back first, then the red comes out */
 .hw-tray-pen[data-ink="red"][data-out] { transition-delay: 260ms, 400ms; }
+/* Touched, a pen rolls a little toward you against the lip, and back: its
+   clip turns down to face you, the print slides round the barrel. The light
+   along the top doesn't move; the pen turns under it. */
+.hw-pen-clip, .hw-pen-print { transform-box: fill-box; }
+.hw-pen-clip { transform-origin: 50% 100%; }
+.hw-pen-print { transform-origin: 50% 50%; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .hw-tray-pen:not([data-out]):hover svg { animation: hw-roll 1.1s cubic-bezier(0.3, 0.7, 0.4, 1); }
+  .hw-tray-pen:not([data-out]):hover .hw-pen-clip { animation: hw-roll-clip 1.1s cubic-bezier(0.3, 0.7, 0.4, 1); }
+  .hw-tray-pen:not([data-out]):hover .hw-pen-print { animation: hw-roll-print 1.1s cubic-bezier(0.3, 0.7, 0.4, 1); }
+}
+@keyframes hw-roll {
+  0%, 100% { transform: none; }
+  32% { transform: translateY(0.7px); }
+  62% { transform: translateY(-0.15px); }
+}
+@keyframes hw-roll-clip {
+  0%, 100% { transform: none; }
+  32% { transform: translateY(1.9px) scaleY(0.45); }
+  62% { transform: translateY(-0.3px) scaleY(1.08); }
+}
+@keyframes hw-roll-print {
+  0%, 100% { transform: none; }
+  32% { transform: translateY(2.4px) scaleY(0.8); }
+  62% { transform: translateY(-0.4px); }
+}
 
 /* ---- What goes on the board ---- */
 .hw-piece { transform-origin: 50% 0; }
@@ -3592,6 +3679,13 @@ body {
 .hw-touch:hover { --hw-touch: 1; transition-duration: 280ms; }
 @media (hover: none), (prefers-reduced-motion: reduce) { .hw-touch:hover { --hw-touch: 0; } }
 .hw-piece--sticky, .hw-piece--paper { --lift: 0; }
+/* A sticky is held at its glue: touched, its foot comes away from the board
+   toward you, and a tap peels it and puts it back */
+.hw-touch[data-peel] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.hw-touch[data-peel] .hw-sticky {
+  transform: perspective(520px) rotateX(calc(var(--hw-touch) * 9deg));
+  transform-origin: 50% 0;
+}
 
 /* A sheet of paper, held to the board by a magnet. The sheet itself is drawn
    (components/site/how-it-works.tsx, PaperSheet): its edges, grain, curled
@@ -3727,13 +3821,12 @@ body {
    name. A faint dotted rule marks where one phase ends and the next begins. */
 .hw-title { font-size: 21px; letter-spacing: 0.005em; }
 .hw-title-mark { color: #b3b2ac; margin-right: 1px; }
-.hw-rule {
-  pointer-events: none;
-  background-repeat: repeat-y;
-  background-size: 3px 9px;
-  background-image: radial-gradient(circle at 50% 50%, rgba(29, 29, 28, 0.2) 1px, transparent 1.5px);
-}
-.hw-rule[data-dir="h"] { background-repeat: repeat-x; background-size: 9px 3px; }
+/* The section rules: faint freehand lines in grey marker (drawn in Divider) */
+.hw-rule { pointer-events: none; overflow: visible; }
+.hw-rule-ink { filter: url(#hw-ink-calm); }
+/* on the wide board the two screens are drawn a little smaller, so the sketch
+   keeps the same room either side of its rules as every other section */
+.hw-sketch-place[data-layout="wide"] { transform: scale(0.92); transform-origin: 0 0; }
 
 /* 01: the words underlined in the brief */
 /* A 2px marker line under the words. The background runs as one strip across
@@ -3770,6 +3863,14 @@ body {
 .hw-map-label { position: absolute; font-size: 14px; color: #6b6a66; }
 /* the key, in a faded marker: there to read, never to look at first */
 .hw-map-key { position: absolute; font-size: 13px; line-height: 16px; color: #9a9993; }
+.hw-map-key { transition: color 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+.hw-map-key[data-on] { color: #1d1d1c; }
+/* the key read back: a pass of highlighter round each shape of that kind,
+   one after another down the flow, and gone a beat after you leave */
+.hw-key-glow { opacity: 0; transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1); mix-blend-mode: multiply; }
+.hw-key-glow[data-on] { opacity: 1; transition-duration: 240ms; }
+.hw-key-hit { position: absolute; z-index: 1; cursor: default; -webkit-tap-highlight-color: transparent; }
+@media (prefers-reduced-motion: reduce) { .hw-key-glow, .hw-map-key { transition: none; } }
 /* the designer's own mark: the highlighter's name for what it's over */
 .hw-map-pain { position: absolute; font-size: 17px; color: #2459d1; }
 
@@ -3787,10 +3888,43 @@ body {
 .hw-call-line:last-of-type { margin-bottom: 0; }
 .hw-call-mark, .hw-call-strike { position: absolute; left: -4px; right: -4px; top: 0; width: calc(100% + 8px); height: 100%; }
 .hw-call-mark { mix-blend-mode: multiply; filter: none; }
+/* the line through what's given up: wound back off the words while you read
+   them, then struck through again, left to right, the way it went on */
+.hw-call-given { cursor: default; -webkit-tap-highlight-color: transparent; }
+.hw-call-given .hw-call-strike {
+  clip-path: inset(-20% -2% -20% -2%);
+  transition: clip-path 560ms cubic-bezier(0.55, 0, 0.3, 1) 120ms;
+}
+.hw-call-given[data-peek] .hw-call-strike,
+.hw-call-given:hover .hw-call-strike {
+  clip-path: inset(-20% 102% -20% -2%);
+  transition: clip-path 300ms cubic-bezier(0.5, 0, 0.75, 0);
+}
+@media (hover: none) { .hw-call-given:hover:not([data-peek]) .hw-call-strike { clip-path: inset(-20% -2% -20% -2%); } }
+@media (prefers-reduced-motion: reduce) { .hw-call-given .hw-call-strike { transition: none; } }
 .hw-call-box { position: absolute; inset: 0; pointer-events: none; }
 .hw-call-box svg { display: block; overflow: visible; }
 
 .hw-ink { overflow: visible; pointer-events: none; }
+
+/* The visitor's own marks, on the board over the round's. They dry as they
+   sit: a few seconds as written, then they fade off the enamel. Wiped, they
+   go in a stroke of the eraser. */
+.hw-doodles { position: absolute; left: 0; top: 0; z-index: 2; transform-origin: 0 0; }
+.hw-doodle, .hw-doodle-live { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.hw-doodle { animation: hw-dry 11s linear forwards; }
+.hw-doodle[data-wiped] { animation: hw-wiped 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+@keyframes hw-dry {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes hw-wiped {
+  from { opacity: 0.85; }
+  to { opacity: 0; }
+}
+/* while something's in hand, the whole board takes it: a drag draws (or
+   wipes) instead of scrolling the page or touching what's on the board */
+.hw-doodle-pad { position: absolute; inset: 0; z-index: 2; touch-action: none; -webkit-user-select: none; user-select: none; }
 .hw-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 /* every mark in marker gets the ink's texture */
 .hw-ink, .hw-sketch, .hw-hand { filter: url(#hw-ink); }
@@ -3800,6 +3934,20 @@ body {
 .hw-note[data-layout="compact"] { font-size: 17px; }
 .hw-sketch { display: block; overflow: visible; }
 /* The last thing on the board: how one level framed the same brief */
+/* After the markup: a senior's take in green marker, boxed like the call */
+.hw-senior { display: flex; flex-direction: column; padding: 11px 14px 13px; }
+.hw-senior-label { font-size: 14px; color: #2e8a57; white-space: nowrap; }
+.hw-senior-lead { display: flex; align-items: center; gap: 6px; margin: 4px 0 7px; }
+.hw-senior-star { flex: none; width: 17px; height: 17px; }
+.hw-senior-line { font-size: 17px; color: #1d1d1c; white-space: nowrap; }
+.hw-senior-list { display: flex; flex-direction: column; gap: 3px; }
+.hw-senior-item { display: block; font-size: 15px; line-height: 19px; color: #3a3a38; white-space: nowrap; }
+.hw-senior-n { display: inline-block; width: 15px; color: #2e8a57; }
+/* the wide board's call column is narrow, so the same take a size down */
+.hw-art[data-layout="wide"] .hw-senior { padding: 10px 12px 12px; }
+.hw-art[data-layout="wide"] .hw-senior-line { font-size: 15px; }
+.hw-art[data-layout="wide"] .hw-senior-item { font-size: 14px; line-height: 18px; }
+
 .hw-compare {
   display: flex;
   align-items: flex-start;
@@ -3896,11 +4044,35 @@ body {
   outline: none;
 }
 .hw-scrub[data-grabbed] .hw-track { cursor: grabbing; }
+/* the label over the rail: where a scrub would land you, and what's on the
+   board then. Anchored to its own edge at either end so it never leaves the rail. */
+.hw-peek {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: 2;
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px 8px 5px;
+  border-radius: 7px;
+  background: #111;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 12px;
+  line-height: 15px;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  translate: 0 3px;
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), translate 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hw-peek b { font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; }
+.hw-peek[data-on] { opacity: 1; translate: 0 0; transition-duration: 120ms; }
+@media (prefers-reduced-motion: reduce) { .hw-peek { transition: none; translate: none; } }
 /* a tick a minute, a taller one every five, across the thirty */
 .hw-ruler {
   position: absolute;
   left: 0;
-  width: calc(100% * 30 / 34);
+  width: calc(100% * 30 / 36);
   top: 0;
   height: 6px;
   background-image:
