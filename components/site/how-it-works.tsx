@@ -2,6 +2,7 @@
 
 import {
   AnimatePresence,
+  animate,
   motion,
   useAnimationFrame,
   useInView,
@@ -922,30 +923,8 @@ function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; re
       <div className="hw-tray" data-cue={cue || undefined}>
         <span className="hw-tray-cap" data-side="l" aria-hidden />
         <span className="hw-tray-cap" data-side="r" aria-hidden />
-        <button
-          type="button"
-          className="hw-tray-item hw-tray-pen"
-          data-ink="black"
-          data-out={black || tool === "black" || undefined}
-          disabled={black && tool !== "black"}
-          aria-pressed={tool === "black"}
-          aria-label={tool === "black" ? "Put the black marker back" : "Pick up the black marker and draw on the board"}
-          onClick={() => pick("black")}
-        >
-          <TrayMarker ink="#232322" />
-        </button>
-        <button
-          type="button"
-          className="hw-tray-item hw-tray-pen"
-          data-ink="red"
-          data-out={red || tool === "red" || undefined}
-          disabled={red && tool !== "red"}
-          aria-pressed={tool === "red"}
-          aria-label={tool === "red" ? "Put the red marker back" : "Pick up the red marker and draw on the board"}
-          onClick={() => pick("red")}
-        >
-          <TrayMarker ink={RED} />
-        </button>
+        <TrayPen ink="black" color="#232322" playing={black} held={tool === "black"} onPick={() => pick("black")} />
+        <TrayPen ink="red" color={RED} playing={red} held={tool === "red"} onPick={() => pick("red")} />
         <button
           type="button"
           className="hw-tray-item hw-tray-eraser"
@@ -958,6 +937,30 @@ function Board({ t, q, reduced, focus }: { t: MotionValue<number>; q: number; re
         </button>
       </div>
     </div>
+  );
+}
+
+/** A marker on the ledge. Out (the round's using it, or you are) its cap
+    stays behind; once it has been out, coming back plays the pen being
+    dropped in and pushed home, never on the page's first paint. */
+function TrayPen({ ink, color, playing, held, onPick }: { ink: "black" | "red"; color: string; playing: boolean; held: boolean; onPick: () => void }) {
+  const out = playing || held;
+  const [been, setBeen] = useState(false);
+  if (out && !been) setBeen(true);
+  return (
+    <button
+      type="button"
+      className="hw-tray-item hw-tray-pen"
+      data-ink={ink}
+      data-out={out || undefined}
+      data-back={(been && !out) || undefined}
+      disabled={playing && !held}
+      aria-pressed={held}
+      aria-label={held ? `Put the ${ink} marker back` : `Pick up the ${ink} marker and draw on the board`}
+      onClick={onPick}
+    >
+      <TrayMarker ink={color} />
+    </button>
   );
 }
 
@@ -1575,11 +1578,47 @@ type Curl = "br" | "bl";
 /** The note itself, drawn to its box's size (see StickySheet) */
 function StickyNote({ pad = false, curl, children }: { pad?: boolean; curl?: Curl; children: ReactNode }) {
   const [ref, size] = useBoxSize<HTMLDivElement>();
+  // The curled corner, pressed: it turns down flat under the finger (how far
+  // over it is, 1 curled as drawn, -1 flat on the board), is held there a
+  // moment, and when let go the paper's memory springs it back up, a little
+  // past where it was and back.
+  const fold = useMotionValue(1);
+  const reduced = useReducedMotion();
+  const pressed = useRef<{ at: number; timer: number } | null>(null);
+  const press = (e: PointerEvent<HTMLSpanElement>) => {
+    e.stopPropagation();
+    if (pressed.current) window.clearTimeout(pressed.current.timer);
+    pressed.current = { at: performance.now(), timer: 0 };
+    animate(fold, -1.22, reduced ? { duration: 0 } : { duration: 0.17, ease: [0.3, 0, 0.2, 1] });
+  };
+  const release = () => {
+    const p = pressed.current;
+    if (!p || p.timer) return;
+    p.timer = window.setTimeout(
+      () => {
+        pressed.current = null;
+        animate(fold, 1, reduced ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 13, restDelta: 0.002 });
+      },
+      Math.max(0, 320 - (performance.now() - p.at)),
+    );
+  };
   return (
     <div ref={ref} className="hw-sticky" data-pad={pad || undefined} data-curl={curl}>
       <span className="hw-sticky-lift" aria-hidden />
-      {size && <StickySheet w={size.w} h={size.h} curl={curl} />}
+      {size && <StickySheet w={size.w} h={size.h} curl={curl} fold={fold} />}
       {children}
+      {curl && (
+        <span
+          className="hw-sticky-corner"
+          data-at={curl}
+          aria-hidden
+          onPointerDown={press}
+          onPointerUp={release}
+          onPointerCancel={release}
+          onPointerLeave={release}
+          onClick={(e) => e.stopPropagation()}
+        />
+      )}
     </div>
   );
 }
@@ -1596,7 +1635,7 @@ function StickyNote({ pad = false, curl, children }: { pad?: boolean; curl?: Cur
  *   yellow, and the board shows a shadow where it lifts.
  * The paper has a fine tooth and a faint blotchiness, as real pads do.
  */
-function StickySheet({ w, h, curl }: { w: number; h: number; curl?: Curl }) {
+function StickySheet({ w, h, curl, fold: over }: { w: number; h: number; curl?: Curl; fold: MotionValue<number> }) {
   const id = useId();
   const f = (n: number) => n.toFixed(2);
   const g = GLUE;
@@ -1633,6 +1672,19 @@ function StickySheet({ w, h, curl }: { w: number; h: number; curl?: Curl }) {
     `M${f(q.A.x)} ${f(q.A.y - 3)} L${f(q.corner.x + (q.corner.x > w / 2 ? 2.5 : -2.5))} ${f(q.corner.y + 3.5)} L${f(q.B.x + (q.corner.x > w / 2 ? -3 : 3))} ${f(q.B.y + 1)} Z`;
   const roll = (q: NonNullable<typeof br>) => `M${f(q.A.x)} ${f(q.A.y)} Q${f(q.mid.x)} ${f(q.mid.y)} ${f(q.B.x)} ${f(q.B.y)}`;
   const curled = br ?? bl;
+  // Turning the flap about its fold, seen front on, is a squash across the
+  // fold line: everything on it moves along the fold's normal by (fold - 1)
+  // times its distance from the line. As a matrix, I + (fold - 1)·n·nᵀ.
+  const turn = (() => {
+    if (!curled) return undefined;
+    const dx = curled.B.x - curled.A.x;
+    const dy = curled.B.y - curled.A.y;
+    const len = Math.hypot(dx, dy);
+    const nx = -dy / len;
+    const ny = dx / len;
+    const an = curled.A.x * nx + curled.A.y * ny;
+    return { "--nxx": nx * nx, "--nxy": nx * ny, "--nyy": ny * ny, "--tx": -an * nx, "--ty": -an * ny } as CSSProperties;
+  })();
 
   const foot = curled
     ? curl === "br"
@@ -1648,7 +1700,7 @@ function StickySheet({ w, h, curl }: { w: number; h: number; curl?: Curl }) {
   const clip = `${id}-clip`;
   const gk = g / h;
   return (
-    <svg className="hw-sticky-sheet" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden>
+    <motion.svg className="hw-sticky-sheet" width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ "--fold": over } as unknown as CSSProperties} aria-hidden>
       <defs>
         <filter id={tooth} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="1.4" numOctaves="2" seed="21" result="n" />
@@ -1693,7 +1745,7 @@ function StickySheet({ w, h, curl }: { w: number; h: number; curl?: Curl }) {
         </clipPath>
       </defs>
 
-      {curled && <path d={lifted(curled)} fill="rgb(60 44 0)" opacity="0.3" filter={`url(#${blur})`} />}
+      {curled && <path className="hw-curl-lifted" d={lifted(curled)} fill="rgb(60 44 0)" filter={`url(#${blur})`} />}
       <path d={outline} fill={`url(#${face})`} filter={`url(#${tooth})`} />
       <g clipPath={`url(#${clip})`}>
         {/* the glue strip, pressed flat: a shade deeper */}
@@ -1707,14 +1759,18 @@ function StickySheet({ w, h, curl }: { w: number; h: number; curl?: Curl }) {
       <path d={outline} fill="none" stroke="rgb(120 88 0)" strokeOpacity="0.2" strokeWidth="0.5" />
       <path d={foot} fill="none" stroke="#fff" strokeOpacity="0.45" strokeWidth="0.8" strokeLinecap="round" />
       {curled && (
-        <>
-          <path d={flap(curled)} fill="rgb(60 44 0)" opacity="0.2" filter={`url(#${blur})`} transform={curl === "br" ? "translate(-1.4 -0.8)" : "translate(1.4 -0.8)"} />
-          <path d={flap(curled)} fill={`url(#${back})`} />
-          <path d={roll(curled)} fill="none" stroke="#fff3bf" strokeOpacity="0.95" strokeWidth="1" strokeLinecap="round" />
+        <g className="hw-curl" style={turn}>
+          <g className="hw-curl-shade">
+            <path d={flap(curled)} fill="rgb(60 44 0)" opacity="0.2" filter={`url(#${blur})`} transform={curl === "br" ? "translate(-1.4 -0.8)" : "translate(1.4 -0.8)"} />
+          </g>
+          <path className="hw-curl-back" d={flap(curled)} fill={`url(#${back})`} />
+          {/* pressed flat, the flap shows its face again: the pad's own yellow */}
+          <path className="hw-curl-front" d={flap(curled)} fill="#fce581" filter={`url(#${tooth})`} />
+          <path className="hw-curl-roll" d={roll(curled)} fill="none" stroke="#fff3bf" strokeOpacity="0.95" strokeWidth="1" strokeLinecap="round" />
           <path d={flap(curled)} fill="none" stroke="rgb(110 78 0)" strokeOpacity="0.22" strokeWidth="0.5" />
-        </>
+        </g>
       )}
-    </svg>
+    </motion.svg>
   );
 }
 
@@ -2189,18 +2245,91 @@ function spansFor(strokes: string[]) {
 const STROKES = { wide: [...PHONE_1, ...ARROW, ...PHONE_2], compact: [...PHONE_1, ...ARROW, ...PHONE_2] };
 const SPANS = { wide: spansFor(STROKES.wide), compact: spansFor(STROKES.compact) };
 
+/** Where the first screen's button is, and the toast the second screen shows */
+const SKETCH_BUTTON = PHONE_1[5];
+const TOAST = [
+  "M203 24 C199.5 24 198 25.8 198 29.5 L198.4 38.5 C198.4 42 200 43.4 203.4 43.4 L275 43 C278.4 43 280 41.6 280 38 L279.6 29 C279.6 25.6 278 24.2 274.6 24.2 L203 24",
+  "M205.5 33.6 L208.6 36.8 L214 30.4",
+  "M220 33.8 L263 33.2",
+];
+
 function SketchArt({ layout, t }: { layout: Layout; t: MotionValue<number> }) {
   const strokes = STROKES[layout];
   const spans = SPANS[layout];
   const w = 302;
   const captions = CAPTIONS;
+  // Once both screens are drawn, the first one's button works: it presses
+  // in, the arrow between the screens is drawn again as you're taken across,
+  // and the second screen inks a toast, holds it, and lets it go.
+  const [ready, setReady] = useState(false);
+  useMotionValueEvent(t, "change", (v) => setReady(v >= SKETCH[1]));
+  const reduced = useReducedMotion();
+  const btn = useRef<SVGGElement>(null);
+  const press = useRef<SVGPathElement>(null);
+  const arrow = useRef<SVGGElement>(null);
+  const redraw = useRef<SVGGElement>(null);
+  const toast = useRef<SVGGElement>(null);
+  const running = useRef<Animation[]>([]);
+  const tap = () => {
+    if (!btn.current || !press.current || !arrow.current || !redraw.current || !toast.current) return;
+    running.current.forEach((a) => a.cancel());
+    const all: Animation[] = [];
+    const go = (el: Element, k: Keyframe[], o: KeyframeAnimationOptions) => all.push(el.animate(k, { fill: "both", ...o }));
+    const draw = (el: Element, delay: number, duration: number) =>
+      go(el, [{ strokeDashoffset: 1.01 }, { strokeDashoffset: 0 }], { delay, duration: reduced ? 0 : duration, easing: "cubic-bezier(0.45, 0, 0.3, 1)" });
+    if (!reduced) {
+      go(btn.current, [{ transform: "none" }, { transform: "scale(0.94)", offset: 0.3 }, { transform: "scale(1.012)", offset: 0.7 }, { transform: "none" }], {
+        duration: 400,
+        easing: "cubic-bezier(0.3, 0, 0.3, 1)",
+        fill: "none",
+      });
+    }
+    go(press.current, [{ opacity: 0 }, { opacity: 0.14, offset: 0.2 }, { opacity: 0 }], { duration: 560, fill: "none" });
+    // the arrow: the old one comes off, and it's drawn again, shaft then head
+    go(arrow.current, [{ opacity: 0 }, { opacity: 0 }], { delay: 160, duration: reduced ? 0 : 620, fill: "none" });
+    go(redraw.current, [{ opacity: 1 }, { opacity: 1 }], { delay: 160, duration: reduced ? 0 : 620, fill: "none" });
+    const [shaft, head] = Array.from(redraw.current.children);
+    draw(shaft, 160, 400);
+    draw(head, 580, 180);
+    // the toast: box, tick, line; held, then wiped
+    const at = reduced ? 0 : 760;
+    const [box, tick, line] = Array.from(toast.current.children);
+    draw(box, at, 440);
+    draw(tick, at + 460, 160);
+    draw(line, at + 640, 260);
+    go(toast.current, [{ opacity: 1 }, { opacity: 1, offset: 0.86 }, { opacity: 0 }], { delay: at, duration: 2900, fill: "none" });
+    running.current = all;
+  };
   return (
     <div className="hw-sketch-wrap" style={{ width: w, height: 276 }}>
       <svg className="hw-sketch" width={w} height={244} viewBox={`0 0 ${w} 244`} aria-hidden>
-        {strokes.map((d, i) => (
-          <Stroke key={i} t={t} span={spans[i]} d={d} width={2.2} ink="#1d1d1c" />
-        ))}
+        {strokes.map((d, i) =>
+          d === SKETCH_BUTTON ? (
+            <g key={i} ref={btn} className="hw-sk-btn">
+              <path ref={press} d={d} fill="#1d1d1c" opacity={0} />
+              <Stroke t={t} span={spans[i]} d={d} width={2.2} ink="#1d1d1c" />
+            </g>
+          ) : d === ARROW[0] ? (
+            <g key={i} ref={arrow}>
+              <Stroke t={t} span={spans[i]} d={d} width={2.2} ink="#1d1d1c" />
+              <Stroke t={t} span={spans[i + 1]} d={ARROW[1]} width={2.2} ink="#1d1d1c" />
+            </g>
+          ) : d === ARROW[1] ? null : (
+            <Stroke key={i} t={t} span={spans[i]} d={d} width={2.2} ink="#1d1d1c" />
+          ),
+        )}
+        <g ref={redraw} className="hw-sk-tap" opacity={0}>
+          {ARROW.map((d) => (
+            <path key={d} d={d} pathLength={1} />
+          ))}
+        </g>
+        <g ref={toast} className="hw-sk-tap" opacity={0}>
+          {TOAST.map((d) => (
+            <path key={d} d={d} pathLength={1} />
+          ))}
+        </g>
       </svg>
+      {ready && <span className="hw-sk-hit" aria-hidden onClick={tap} />}
       {captions.map((c, i) => (
         <Hand key={c.text} t={t} span={AT.captions[i]} className="hw-hand hw-sketch-cap" style={{ left: c.x, width: 106 }}>
           {c.text}
@@ -2295,48 +2424,61 @@ function TrayMarker({ ink }: { ink: string }) {
           </feMerge>
         </filter>
       </defs>
-      <g filter={`url(#${grain})`}>
-        {/* the end plug, in the ink's colour, a little narrower than the barrel */}
-        <rect x="0.4" y="3.3" width="5" height="11.4" rx="2.2" fill={ink} />
-        <rect x="0.4" y="3.3" width="5" height="11.4" rx="2.2" fill={`url(#${gloss})`} />
-        {/* the barrel, narrowing toward the plug */}
-        <path d="M4 2.6 L78 2 L78 15 L4 14.4 C3 14.4 2.6 13.6 2.6 12.6 L2.6 4.4 C2.6 3.4 3 2.6 4 2.6 Z" fill={`url(#${barrel})`} />
-        {/* the printed band, a hairline either side, and a short white rule */}
-        <path d="M17 2.5 L49 2.25 L49 14.75 L17 14.5 Z" fill={ink} />
-        <path d="M14.6 2.52 L15.4 2.51 L15.4 14.49 L14.6 14.48 Z M50.6 2.24 L51.4 2.23 L51.4 14.77 L50.6 14.76 Z" fill={ink} opacity="0.85" />
-        <g className="hw-pen-print">
-          <rect x="22" y="8.1" width="15" height="1.1" rx="0.55" fill="#fff" opacity="0.7" />
-          <rect x="39" y="8.1" width="5" height="1.1" rx="0.55" fill="#fff" opacity="0.45" />
+      {/* Picked up, the hand pulls the pen out of its cap, which stays on the
+          ledge; put back, the pen drops in beside it and is pushed home. */}
+      <g className="hw-pen-body">
+        {/* the nib, hidden in the cap until it's pulled: a short cone, then the felt */}
+        <path d="M79.6 3.4 L83.6 5.6 L83.6 11.4 L79.6 13.6 Z" fill="#d5d3cd" />
+        <path d="M79.6 3.4 L83.6 5.6 L83.6 11.4 L79.6 13.6 Z" fill={`url(#${matt})`} />
+        <path d="M83.4 6.4 L86.5 7.2 C87.3 7.4 87.6 7.9 87.6 8.5 C87.6 9.1 87.3 9.6 86.5 9.8 L83.4 10.6 Z" fill={ink} />
+        <g filter={`url(#${grain})`}>
+          {/* the end plug, in the ink's colour, a little narrower than the barrel */}
+          <rect x="0.4" y="3.3" width="5" height="11.4" rx="2.2" fill={ink} />
+          <rect x="0.4" y="3.3" width="5" height="11.4" rx="2.2" fill={`url(#${gloss})`} />
+          {/* the barrel, narrowing toward the plug */}
+          <path d="M4 2.6 L78 2 L78 15 L4 14.4 C3 14.4 2.6 13.6 2.6 12.6 L2.6 4.4 C2.6 3.4 3 2.6 4 2.6 Z" fill={`url(#${barrel})`} />
+          {/* the printed band, a hairline either side, and a short white rule */}
+          <path d="M17 2.5 L49 2.25 L49 14.75 L17 14.5 Z" fill={ink} />
+          <path d="M14.6 2.52 L15.4 2.51 L15.4 14.49 L14.6 14.48 Z M50.6 2.24 L51.4 2.23 L51.4 14.77 L50.6 14.76 Z" fill={ink} opacity="0.85" />
+          <g className="hw-pen-print">
+            <rect x="22" y="8.1" width="15" height="1.1" rx="0.55" fill="#fff" opacity="0.7" />
+            <rect x="39" y="8.1" width="5" height="1.1" rx="0.55" fill="#fff" opacity="0.45" />
+          </g>
+          <path d="M4 2.6 L78 2 L78 15 L4 14.4 C3 14.4 2.6 13.6 2.6 12.6 L2.6 4.4 C2.6 3.4 3 2.6 4 2.6 Z" fill={`url(#${matt})`} />
+          {/* the collar the cap pushes onto */}
+          <rect x="76.5" y="1.5" width="3.6" height="14" rx="0.8" fill="#d9d7d1" />
+          <rect x="76.5" y="1.5" width="3.6" height="14" rx="0.8" fill={`url(#${matt})`} />
         </g>
-        <path d="M4 2.6 L78 2 L78 15 L4 14.4 C3 14.4 2.6 13.6 2.6 12.6 L2.6 4.4 C2.6 3.4 3 2.6 4 2.6 Z" fill={`url(#${matt})`} />
-        {/* the collar the cap pushes onto */}
-        <rect x="76.5" y="1.5" width="3.6" height="14" rx="0.8" fill="#d9d7d1" />
-        <rect x="76.5" y="1.5" width="3.6" height="14" rx="0.8" fill={`url(#${matt})`} />
-        {/* the cap: a seam ring, grip ribs, a domed end */}
-        <path d="M80 0.9 L114 0.9 C117.4 0.9 119.4 4.4 119.4 8.5 C119.4 12.6 117.4 16.1 114 16.1 L80 16.1 Z" fill={ink} />
-        <g stroke="#000" strokeOpacity="0.22" strokeWidth="0.6">
-          <path d="M84.5 1.2 V15.8 M86.5 1.2 V15.8 M88.5 1.2 V15.8 M90.5 1.2 V15.8 M92.5 1.2 V15.8" />
-        </g>
-        <g stroke="#fff" strokeOpacity="0.16" strokeWidth="0.6">
-          <path d="M85.2 1.2 V15.8 M87.2 1.2 V15.8 M89.2 1.2 V15.8 M91.2 1.2 V15.8 M93.2 1.2 V15.8" />
-        </g>
-        <path d="M80 0.9 L114 0.9 C117.4 0.9 119.4 4.4 119.4 8.5 C119.4 12.6 117.4 16.1 114 16.1 L80 16.1 Z" fill={`url(#${gloss})`} />
-        <rect x="80" y="0.9" width="1.4" height="15.2" fill="#000" opacity="0.28" />
-        {/* the end of the cap catches the light as a dome */}
-        <ellipse cx="116.2" cy="5.2" rx="1.6" ry="2.4" fill="#fff" opacity="0.22" />
+        <path d="M5 5 L75 4.5" stroke="#fff" strokeOpacity="0.7" strokeWidth="0.7" strokeLinecap="round" />
       </g>
-      {/* the clip, standing proud along the top, and its shadow on the cap.
-          Touched, the pen rolls a little toward you against the lip and back:
-          the clip turns down to face you, the print slides round the barrel,
-          and the light along the top stays where it is. */}
-      <g className="hw-pen-clip">
-        <path d="M97 2.6 L112 2.6 C113.2 2.6 113.4 3.4 112.6 3.8" fill="none" stroke="#000" strokeOpacity="0.28" strokeWidth="1.4" strokeLinecap="round" />
-        <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={ink} />
-        <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={`url(#${clip})`} />
-        <path d="M96.2 -1.1 L111.4 -1.1" stroke="#fff" strokeOpacity="0.55" strokeWidth="0.5" strokeLinecap="round" />
+      <g className="hw-pen-cap">
+        <g filter={`url(#${grain})`}>
+          {/* the cap: a seam ring, grip ribs, a domed end */}
+          <path d="M80 0.9 L114 0.9 C117.4 0.9 119.4 4.4 119.4 8.5 C119.4 12.6 117.4 16.1 114 16.1 L80 16.1 Z" fill={ink} />
+          <g stroke="#000" strokeOpacity="0.22" strokeWidth="0.6">
+            <path d="M84.5 1.2 V15.8 M86.5 1.2 V15.8 M88.5 1.2 V15.8 M90.5 1.2 V15.8 M92.5 1.2 V15.8" />
+          </g>
+          <g stroke="#fff" strokeOpacity="0.16" strokeWidth="0.6">
+            <path d="M85.2 1.2 V15.8 M87.2 1.2 V15.8 M89.2 1.2 V15.8 M91.2 1.2 V15.8 M93.2 1.2 V15.8" />
+          </g>
+          <path d="M80 0.9 L114 0.9 C117.4 0.9 119.4 4.4 119.4 8.5 C119.4 12.6 117.4 16.1 114 16.1 L80 16.1 Z" fill={`url(#${gloss})`} />
+          <rect x="80" y="0.9" width="1.4" height="15.2" fill="#000" opacity="0.28" />
+          {/* the end of the cap catches the light as a dome */}
+          <ellipse cx="116.2" cy="5.2" rx="1.6" ry="2.4" fill="#fff" opacity="0.22" />
+        </g>
+        {/* the clip, standing proud along the top, and its shadow on the cap.
+            Touched, the pen rolls a little toward you against the lip and back:
+            the clip turns down to face you, the print slides round the barrel,
+            and the light along the top stays where it is. */}
+        <g className="hw-pen-clip">
+          <path d="M97 2.6 L112 2.6 C113.2 2.6 113.4 3.4 112.6 3.8" fill="none" stroke="#000" strokeOpacity="0.28" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={ink} />
+          <path d="M95 0.9 L95 -0.8 C95 -1.4 95.4 -1.7 96 -1.7 L111.5 -1.7 C112.6 -1.7 113.2 -1 113 0 L112.6 1.6 L97 1.6 Z" fill={`url(#${clip})`} />
+          <path d="M96.2 -1.1 L111.4 -1.1" stroke="#fff" strokeOpacity="0.55" strokeWidth="0.5" strokeLinecap="round" />
+        </g>
+        {/* the sharpest line of light, along the top of the cap (the barrel has its own) */}
+        <path d="M82 4 L112 4" stroke="#fff" strokeOpacity="0.7" strokeWidth="0.7" strokeLinecap="round" />
       </g>
-      {/* the sharpest line of light, along the top of the barrel and the cap */}
-      <path d="M5 5 L75 4.5 M82 4 L112 4" stroke="#fff" strokeOpacity="0.7" strokeWidth="0.7" strokeLinecap="round" />
     </svg>
   );
 }

@@ -3557,19 +3557,44 @@ body {
 .hw-tray-pen[data-ink="red"] { left: calc(7% + 132px); bottom: 7.5px; transform: rotate(0.5deg); }
 .hw-tray-eraser { right: 6%; bottom: 8.5px; }
 
-/* Picked up: it lifts clear of the lip, turning as the hand takes it, and is
-   gone. Put back: it drops in and settles, a little past its rest and back. */
-.hw-tray-pen {
-  transition:
-    transform 560ms cubic-bezier(0.3, 1.45, 0.55, 1),
-    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+/* Picked up: the hand pulls the pen out of its cap, which tugs after it and
+   settles, then lifts it clear of the lip, turning, and it's gone; the cap
+   stays on the ledge. Put back: the pen drops in beside its cap, settles,
+   and is pushed home, the cap giving a little as it clicks on. */
+.hw-pen-body { transform-box: view-box; transform-origin: 44px 8.5px; }
+.hw-pen-cap { transform-box: fill-box; transform-origin: 100% 50%; }
+.hw-tray-pen[data-out] .hw-pen-body { animation: hw-uncap 640ms both; }
+.hw-tray-pen[data-out] .hw-pen-cap { animation: hw-cap-tug 460ms cubic-bezier(0.3, 0, 0.3, 1); }
+.hw-tray-pen[data-back] .hw-pen-body { animation: hw-recap 780ms both; }
+.hw-tray-pen[data-back] .hw-pen-cap { animation: hw-cap-home 780ms; }
+@keyframes hw-uncap {
+  0% { transform: none; animation-timing-function: cubic-bezier(0.3, 0, 0.25, 1); }
+  30% { transform: translateX(-9.5px); animation-timing-function: cubic-bezier(0.5, 0, 0.75, 0); }
+  60% { opacity: 1; }
+  100% { transform: translate(-4px, -34px) rotate(-11deg); opacity: 0; }
 }
-.hw-tray-pen[data-out] {
-  opacity: 0;
-  transform: translate(10px, -30px) rotate(-11deg);
-  transition:
-    transform 340ms cubic-bezier(0.5, 0, 0.75, 0),
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) 140ms;
+@keyframes hw-cap-tug {
+  0%, 100% { transform: none; }
+  20% { transform: translateX(-1.6px) rotate(-0.7deg); }
+  42% { transform: translateX(0.35px) rotate(0.15deg); }
+  64% { transform: translateX(-0.1px); }
+}
+@keyframes hw-recap {
+  0% { transform: translate(-9.5px, -22px) rotate(-7deg); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0, 0.8, 0.5); }
+  12% { opacity: 1; }
+  44% { transform: translate(-9.5px, 0.6px) rotate(0.3deg); animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); }
+  54% { transform: translate(-9.5px, -0.35px) rotate(-0.1deg); animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); }
+  64% { transform: translateX(-9.5px); animation-timing-function: cubic-bezier(0.55, 0, 0.45, 1); }
+  88% { transform: translateX(0.45px); animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); }
+  100% { transform: none; opacity: 1; }
+}
+@keyframes hw-cap-home {
+  0%, 86%, 100% { transform: none; }
+  91% { transform: translateX(1.1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hw-tray-pen[data-out] .hw-pen-body { animation: none; opacity: 0; }
+  .hw-tray-pen[data-out] .hw-pen-cap, .hw-tray-pen[data-back] .hw-pen-body, .hw-tray-pen[data-back] .hw-pen-cap { animation: none; }
 }
 /* The note by the tray: written in once the round's done, the words first
    and then the arrow down to the markers; gone once one's been picked up. */
@@ -3633,7 +3658,7 @@ button.hw-tray-item:focus-visible { outline: 2px solid rgba(229, 72, 77, 0.55); 
   .hw-tray-eraser:not([data-out]):hover { transform: translateY(-1.5px); transition-duration: 260ms; }
 }
 /* at the bell the black goes back first, then the red comes out */
-.hw-tray-pen[data-ink="red"][data-out] { transition-delay: 260ms, 400ms; }
+.hw-tray-pen[data-ink="red"][data-out] .hw-pen-body, .hw-tray-pen[data-ink="red"][data-out] .hw-pen-cap { animation-delay: 260ms; }
 /* Touched, a pen rolls a little toward you against the lip, and back: its
    clip turns down to face you, the print slides round the barrel. The light
    along the top doesn't move; the pen turns under it. */
@@ -3764,6 +3789,39 @@ button.hw-tray-item:focus-visible { outline: 2px solid rgba(229, 72, 77, 0.55); 
   pointer-events: none;
   filter: drop-shadow(0 0.4px 0.3px rgba(90, 66, 0, calc(0.3 - (var(--lift, 0) + var(--hw-touch, 0) * 0.35) * 0.2)));
 }
+/* The curled corner turns about its fold (--fold: 1 as drawn, -1 pressed
+   flat), seen front on as a squash across the fold line. Past the edge-on
+   point its back gives way to its face, and the shadow under it closes. */
+.hw-curl {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transform: matrix(
+    calc(1 + (var(--fold, 1) - 1) * var(--nxx, 0)),
+    calc((var(--fold, 1) - 1) * var(--nxy, 0)),
+    calc((var(--fold, 1) - 1) * var(--nxy, 0)),
+    calc(1 + (var(--fold, 1) - 1) * var(--nyy, 0)),
+    calc((var(--fold, 1) - 1) * var(--tx, 0)),
+    calc((var(--fold, 1) - 1) * var(--ty, 0))
+  );
+}
+.hw-curl-back { opacity: clamp(0, calc(var(--fold, 1) * 4), 1); }
+.hw-curl-front { opacity: clamp(0, calc(var(--fold, 1) * -4), 1); }
+.hw-curl-roll { opacity: clamp(0, calc(var(--fold, 1) * 2), 1); }
+.hw-curl-shade { opacity: clamp(0, var(--fold, 1), 1); }
+.hw-curl-lifted { opacity: calc(0.3 * clamp(0, var(--fold, 1), 1.3)); }
+/* where a finger finds the curl: a little bigger than the curl itself, so it's easy to hit */
+.hw-sticky-corner {
+  position: absolute;
+  z-index: 3;
+  bottom: -6px;
+  width: 38px;
+  height: 38px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.hw-sticky-corner[data-at="br"] { right: -6px; }
+.hw-sticky-corner[data-at="bl"] { left: -6px; }
 /* the shadow of the floating part: tight under the foot, softer above it */
 .hw-sticky-lift,
 .hw-sticky-lift::after {
@@ -3876,6 +3934,19 @@ button.hw-tray-item:focus-visible { outline: 2px solid rgba(229, 72, 77, 0.55); 
 
 /* 04: what each screen is, written under it */
 .hw-sketch-wrap { position: relative; }
+/* the first screen's button works, once it's drawn: tapped, it presses in,
+   the arrow is drawn again, and the next screen inks its toast */
+.hw-sk-btn { transform-box: fill-box; transform-origin: 50% 50%; }
+.hw-sk-tap path { fill: none; stroke: #1d1d1c; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 2; stroke-dashoffset: 1.01; }
+.hw-sk-hit {
+  position: absolute;
+  left: 20px;
+  top: 186px;
+  width: 88px;
+  height: 32px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
 .hw-sketch-cap { position: absolute; top: 252px; font-size: 14px; color: #6b6a66; text-align: center; }
 
 /* 05: the call, written on the board and boxed */
